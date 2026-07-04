@@ -1,6 +1,6 @@
 {
   "name": "transcribe",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "bin": {
     "transcribe": "./transcribe.js"
@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@deepgram/sdk": "^3.11.3",
+    "assemblyai": "^4.35.3",
     "chalk": "^5.4.1",
     "cli-progress": "^3.12.0",
     "cli-table3": "^0.6.5",

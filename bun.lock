@@ -6,6 +6,7 @@
       "name": "transcribe",
       "dependencies": {
         "@deepgram/sdk": "^3.11.3",
+        "assemblyai": "^4.35.3",
         "chalk": "^5.4.1",
         "cli-progress": "^3.12.0",
         "cli-table3": "^0.6.5",
@@ -27,6 +28,8 @@
     "@types/node": ["@types/node@18.19.130", "", { "dependencies": { "undici-types": "~5.26.4" } }, "sha512-GRaXQx6jGfL8sKfaIDD6OupbIHBr9jv7Jnaml9tB7l4v068PAOXqfcujMMo5PhbIs6ggR1XODELqahT2R8v0fg=="],
 
     "ansi-regex": ["ansi-regex@6.2.2", "", {}, "sha512-Bq3SmSpyFHaWjPk8If9yc6svM8c56dB5BAtW4Qbw5jHTwwXXcTLoRMkpDJp6VL0XzlWaCHTXrkFURMYmD0sLqg=="],
+
+    "assemblyai": ["assemblyai@4.35.3", "", { "dependencies": { "ws": "^8.18.0" } }, "sha512-ZUV+CgczhQTXs21EKQbvrvs0urHmZojP9r74F4Bh8NiT8zI1OIl8GMKspCAGvnFH8Np6nxhOfzuBm/99qLhWDw=="],
 
     "balanced-match": ["balanced-match@4.0.4", "", {}, "sha512-BLrgEcRTwX2o6gGxGOCNyMvGSp35YofuYzw9h1IMTRmKqttAZZVU67bdb9Pr2vUHA8+j3i2tJfjO6C6+4myGTA=="],
 

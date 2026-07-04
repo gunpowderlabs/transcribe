@@ -1,14 +1,15 @@
-# Deepgram Transcription CLI
+# Transcription CLI
 
-A command-line tool for batch transcribing audio files using the Deepgram API.
+A command-line tool for batch transcribing audio files using Deepgram or AssemblyAI.
 
 ## Features
 
 - Transcribe individual files or batches using glob patterns
+- Choose Deepgram or AssemblyAI as the transcription provider
 - Smart formatting with paragraph segmentation
-- Speaker diarization with Deepgram's latest diarizer via the `--speakers` flag
+- Speaker diarization via the `--speakers` flag
 - Progress tracking and detailed logs
-- Cost estimation based on Deepgram's pricing
+- Cost estimation based on the selected provider's pricing
 - Summary statistics and file breakdown after processing
 - Skip previously transcribed files automatically
 
@@ -25,9 +26,10 @@ A command-line tool for batch transcribing audio files using the Deepgram API.
    bun install
    ```
 
-3. Create a `.env` file with your Deepgram API key:
+3. Create a `.env` file or add keys to `~/.env.local`:
    ```
    DEEPGRAM_API_KEY=your_api_key_here
+   ASSEMBLYAI_API_KEY=your_api_key_here
    ```
 
 4. Optionally, install globally:
@@ -42,6 +44,11 @@ A command-line tool for batch transcribing audio files using the Deepgram API.
 Transcribe a single file:
 ```bash
 bun transcribe.js path/to/audio.mp3
+```
+
+Transcribe with AssemblyAI:
+```bash
+bun transcribe.js --provider assembly path/to/audio.mp3
 ```
 
 Transcribe using glob patterns:
@@ -63,10 +70,13 @@ bun transcribe.js --speakers "recordings/meeting.mp3"
 
 This sends `diarize_model=latest` to Deepgram and formats the transcript with "Speaker 0:", "Speaker 1:", etc. prefixes.
 
+With AssemblyAI, `--speakers` sends `speaker_labels=true` and formats the transcript from the returned utterances with "Speaker A:", "Speaker B:", etc. prefixes.
+
 ### If Installed Globally
 
 ```bash
 transcribe "*.mp3"
+transcribe --provider assembly "*.mp3"
 ```
 
 ## Output
@@ -86,9 +96,20 @@ The tool calculates estimated costs based on Deepgram's pricing (as of March 202
 | enhanced | $0.015 |
 | whisper | $0.0209 |
 
+For AssemblyAI, the tool estimates costs using the current pre-recorded pricing listed in July 2026:
+
+| Model or Feature | Price per Minute |
+|------------------|------------------|
+| universal-3-5-pro | $0.0035 |
+| universal-2 | $0.0025 |
+| Speaker diarization add-on | $0.0003 |
+
 ## Environment Variables
 
-- `DEEPGRAM_API_KEY`: Your Deepgram API key (required)
+- `DEEPGRAM_API_KEY`: Your Deepgram API key for `--provider deepgram`
+- `ASSEMBLYAI_API_KEY`: Your AssemblyAI API key for `--provider assembly`
+- `TRANSCRIBE_PROVIDER`: Optional default provider, either `deepgram` or `assembly`
+- `ASSEMBLYAI_BASE_URL`: Optional AssemblyAI REST base URL override, for example `https://api.eu.assemblyai.com`
 - `DEBUG_LOGS`: Set to 'true' to enable detailed metadata logging (optional)
 
 ## License

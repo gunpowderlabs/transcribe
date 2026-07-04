@@ -3,84 +3,133 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
+  ASSEMBLYAI_API_KEY_ENV_VARS,
+  ASSEMBLYAI_PRICING,
   PRICING,
+  DEFAULT_ASSEMBLYAI_MODEL,
+  DEFAULT_ASSEMBLYAI_SPEECH_MODELS,
   DEFAULT_MODEL,
   DEFAULT_DIARIZE_MODEL,
+  DEFAULT_PROVIDER,
+  buildAssemblyAIOptions,
   buildDeepgramOptions,
   parseArgs,
   deriveOutputPath,
+  calculateAssemblyAICost,
   calculateCost,
+  formatAssemblyAITranscript,
   formatTranscript,
+  getAssemblyAIApiKey,
   loadCliEnv,
+  normalizeProvider,
 } from '../lib.js';
+
+const DEFAULT_PARSED_ARGS = {
+  speakers: false,
+  version: false,
+  provider: DEFAULT_PROVIDER,
+  filePatterns: [],
+};
 
 describe('parseArgs', () => {
   test('returns defaults for empty args', () => {
-    expect(parseArgs([])).toEqual({ speakers: false, version: false, filePatterns: [] });
+    expect(parseArgs([])).toEqual(DEFAULT_PARSED_ARGS);
   });
 
   test('treats a single positional argument as a file pattern', () => {
     expect(parseArgs(['recording.mp3'])).toEqual({
-      speakers: false,
-      version: false,
+      ...DEFAULT_PARSED_ARGS,
       filePatterns: ['recording.mp3'],
     });
   });
 
   test('collects multiple positional arguments in order', () => {
     expect(parseArgs(['a.mp3', 'b.wav', 'c.m4a'])).toEqual({
-      speakers: false,
-      version: false,
+      ...DEFAULT_PARSED_ARGS,
       filePatterns: ['a.mp3', 'b.wav', 'c.m4a'],
     });
   });
 
   test('--speakers sets the speakers flag without consuming a positional', () => {
     expect(parseArgs(['--speakers', 'meeting.mp3'])).toEqual({
+      ...DEFAULT_PARSED_ARGS,
       speakers: true,
-      version: false,
       filePatterns: ['meeting.mp3'],
     });
   });
 
   test('--speakers can appear in any position', () => {
     expect(parseArgs(['a.mp3', '--speakers', 'b.mp3'])).toEqual({
+      ...DEFAULT_PARSED_ARGS,
       speakers: true,
-      version: false,
       filePatterns: ['a.mp3', 'b.mp3'],
     });
   });
 
   test('--speakers with no patterns leaves filePatterns empty', () => {
     expect(parseArgs(['--speakers'])).toEqual({
+      ...DEFAULT_PARSED_ARGS,
       speakers: true,
-      version: false,
-      filePatterns: [],
     });
   });
 
   test('--version sets the version flag without consuming a positional', () => {
     expect(parseArgs(['--version'])).toEqual({
-      speakers: false,
+      ...DEFAULT_PARSED_ARGS,
       version: true,
-      filePatterns: [],
     });
   });
 
   test('preserves glob-like patterns verbatim', () => {
     expect(parseArgs(['recordings/*.mp3', 'folder/**/*.wav'])).toEqual({
-      speakers: false,
-      version: false,
+      ...DEFAULT_PARSED_ARGS,
       filePatterns: ['recordings/*.mp3', 'folder/**/*.wav'],
     });
   });
 
+  test('--provider sets the transcription provider', () => {
+    expect(parseArgs(['--provider', 'assembly', 'meeting.mp3'])).toEqual({
+      ...DEFAULT_PARSED_ARGS,
+      provider: 'assembly',
+      filePatterns: ['meeting.mp3'],
+    });
+  });
+
+  test('--provider=value sets the transcription provider', () => {
+    expect(parseArgs(['--provider=assemblyai', 'meeting.mp3'])).toEqual({
+      ...DEFAULT_PARSED_ARGS,
+      provider: 'assembly',
+      filePatterns: ['meeting.mp3'],
+    });
+  });
+
+  test('--provider requires a value', () => {
+    expect(() => parseArgs(['--provider'])).toThrow('--provider requires a value');
+  });
+
+  test('rejects unsupported providers', () => {
+    expect(() => parseArgs(['--provider', 'other'])).toThrow('Unsupported provider');
+  });
+
   test('unknown flags are passed through as patterns (current behavior)', () => {
     expect(parseArgs(['--unknown', 'a.mp3'])).toEqual({
-      speakers: false,
-      version: false,
+      ...DEFAULT_PARSED_ARGS,
       filePatterns: ['--unknown', 'a.mp3'],
     });
+  });
+});
+
+describe('normalizeProvider', () => {
+  test('normalizes supported provider aliases', () => {
+    expect(normalizeProvider('deepgram')).toBe('deepgram');
+    expect(normalizeProvider('dg')).toBe('deepgram');
+    expect(normalizeProvider('assembly')).toBe('assembly');
+    expect(normalizeProvider('assemblyai')).toBe('assembly');
+    expect(normalizeProvider('aai')).toBe('assembly');
+  });
+
+  test('defaults to the default provider when omitted', () => {
+    expect(normalizeProvider()).toBe(DEFAULT_PROVIDER);
   });
 });
 
@@ -228,6 +277,34 @@ describe('calculateCost', () => {
   });
 });
 
+describe('calculateAssemblyAICost', () => {
+  test('uses Universal-3.5 Pro pricing by default', () => {
+    const result = calculateAssemblyAICost(60, null);
+
+    expect(result.model).toBe(DEFAULT_ASSEMBLYAI_MODEL);
+    expect(result.pricePerMinute).toBe(ASSEMBLYAI_PRICING[DEFAULT_ASSEMBLYAI_MODEL]);
+    expect(result.durationInMinutes).toBe(1);
+    expect(result.estimatedCost).toBeCloseTo(ASSEMBLYAI_PRICING[DEFAULT_ASSEMBLYAI_MODEL]);
+  });
+
+  test('uses Universal-2 pricing when that model was used', () => {
+    const result = calculateAssemblyAICost(120, 'universal-2');
+
+    expect(result.model).toBe('universal-2');
+    expect(result.pricePerMinute).toBe(ASSEMBLYAI_PRICING['universal-2']);
+    expect(result.estimatedCost).toBeCloseTo(2 * ASSEMBLYAI_PRICING['universal-2']);
+  });
+
+  test('adds speaker diarization pricing when speakers are requested', () => {
+    const result = calculateAssemblyAICost(60, 'universal-3-5-pro', { speakers: true });
+
+    expect(result.pricePerMinute).toBeCloseTo(
+      ASSEMBLYAI_PRICING['universal-3-5-pro'] + ASSEMBLYAI_PRICING.speakerDiarization
+    );
+    expect(result.estimatedCost).toBeCloseTo(result.pricePerMinute);
+  });
+});
+
 describe('buildDeepgramOptions', () => {
   test('uses the default transcription options without diarization', () => {
     expect(buildDeepgramOptions()).toEqual({
@@ -251,6 +328,30 @@ describe('buildDeepgramOptions', () => {
   });
 });
 
+describe('buildAssemblyAIOptions', () => {
+  test('uses the default AssemblyAI speech model fallback without speakers', () => {
+    expect(buildAssemblyAIOptions()).toEqual({
+      speech_models: DEFAULT_ASSEMBLYAI_SPEECH_MODELS,
+      speaker_labels: false,
+    });
+  });
+
+  test('enables speaker labels when speakers are requested', () => {
+    expect(buildAssemblyAIOptions({ speakers: true })).toEqual({
+      speech_models: DEFAULT_ASSEMBLYAI_SPEECH_MODELS,
+      speaker_labels: true,
+    });
+  });
+
+  test('returns a fresh speech model array', () => {
+    const first = buildAssemblyAIOptions();
+    const second = buildAssemblyAIOptions();
+
+    expect(first.speech_models).toEqual(second.speech_models);
+    expect(first.speech_models).not.toBe(second.speech_models);
+  });
+});
+
 describe('loadCliEnv', () => {
   test('loads .env from the CLI directory instead of the invocation cwd', () => {
     const envKey = 'TRANSCRIBE_TEST_LOCAL_ENV';
@@ -269,7 +370,9 @@ describe('loadCliEnv', () => {
       delete process.env[envKey];
       process.chdir(invocationDir);
 
-      const result = loadCliEnv(cliDir);
+      const result = loadCliEnv(cliDir, {
+        homeEnvPath: path.join(tmpDir, 'missing-home-env.local'),
+      });
 
       expect(result.parsed).toEqual({ [envKey]: 'from-cli' });
       expect(process.env[envKey]).toBe('from-cli');
@@ -282,6 +385,95 @@ describe('loadCliEnv', () => {
       }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  test('loads ~/.env.local-style values without overriding the project .env', () => {
+    const projectKey = 'TRANSCRIBE_TEST_PROJECT_PRECEDENCE';
+    const homeOnlyKey = 'TRANSCRIBE_TEST_HOME_ONLY';
+    const originalProjectEnvValue = process.env[projectKey];
+    const originalHomeEnvValue = process.env[homeOnlyKey];
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-home-env-test-'));
+    const cliDir = path.join(tmpDir, 'cli');
+    const homeEnvPath = path.join(tmpDir, '.env.local');
+
+    fs.mkdirSync(cliDir);
+    fs.writeFileSync(path.join(cliDir, '.env'), `${projectKey}=from-project\n`);
+    fs.writeFileSync(
+      homeEnvPath,
+      `${projectKey}=from-home\n${homeOnlyKey}=from-home\n`
+    );
+
+    try {
+      delete process.env[projectKey];
+      delete process.env[homeOnlyKey];
+
+      const result = loadCliEnv(cliDir, { homeEnvPath });
+
+      expect(result.parsed).toEqual({
+        [projectKey]: 'from-project',
+        [homeOnlyKey]: 'from-home',
+      });
+      expect(process.env[projectKey]).toBe('from-project');
+      expect(process.env[homeOnlyKey]).toBe('from-home');
+    } finally {
+      if (originalProjectEnvValue === undefined) {
+        delete process.env[projectKey];
+      } else {
+        process.env[projectKey] = originalProjectEnvValue;
+      }
+
+      if (originalHomeEnvValue === undefined) {
+        delete process.env[homeOnlyKey];
+      } else {
+        process.env[homeOnlyKey] = originalHomeEnvValue;
+      }
+
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('getAssemblyAIApiKey', () => {
+  test('returns the official AssemblyAI API key env var when present', () => {
+    expect(getAssemblyAIApiKey({ ASSEMBLYAI_API_KEY: 'official-key' })).toBe('official-key');
+  });
+
+  test('supports accepted AssemblyAI key aliases', () => {
+    expect(getAssemblyAIApiKey({ ASSEMBLY_AI_KEY: 'underscore-key' })).toBe('underscore-key');
+    expect(getAssemblyAIApiKey({ ASSEMBLYAI_TOKEN: 'token-key' })).toBe('token-key');
+  });
+
+  test('prefers aliases in documented order', () => {
+    const env = Object.fromEntries(
+      ASSEMBLYAI_API_KEY_ENV_VARS.map((envVar) => [envVar, `${envVar}-value`])
+    );
+
+    expect(getAssemblyAIApiKey(env)).toBe('ASSEMBLYAI_API_KEY-value');
+  });
+});
+
+describe('formatAssemblyAITranscript', () => {
+  test('returns plain text without speaker labels', () => {
+    expect(formatAssemblyAITranscript({ text: 'hello world' })).toBe('hello world');
+  });
+
+  test('uses utterances when speaker labels are requested', () => {
+    const out = formatAssemblyAITranscript(
+      {
+        text: 'ignored',
+        utterances: [
+          { speaker: 'A', text: 'Hello.' },
+          { speaker: 'B', text: 'Hi back.' },
+        ],
+      },
+      { speakers: true }
+    );
+
+    expect(out).toBe('Speaker A: Hello.\n\nSpeaker B: Hi back.');
+  });
+
+  test('falls back to text when speaker labels are requested but utterances are missing', () => {
+    expect(formatAssemblyAITranscript({ text: 'fallback' }, { speakers: true })).toBe('fallback');
   });
 });
 

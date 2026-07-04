@@ -27,6 +27,8 @@ function runCli(args = [], { env = {} } = {}) {
     env: {
       ...process.env,
       DEEPGRAM_API_KEY: 'test-key-not-used',
+      ASSEMBLYAI_API_KEY: 'test-assembly-key-not-used',
+      TRANSCRIBE_PROVIDER: '',
       // Force chalk to emit no color so we can match plain strings.
       FORCE_COLOR: '0',
       NO_COLOR: '1',
@@ -49,6 +51,7 @@ describe('CLI argument handling', () => {
     const out = result.stdout + result.stderr;
     expect(out).toContain('Please provide at least one file path');
     expect(out).toContain('Usage:');
+    expect(out).toContain('--provider');
     expect(out).toContain('--speakers');
     expect(out).toContain('--version');
   });
@@ -66,5 +69,57 @@ describe('CLI argument handling', () => {
     expect(result.status).toBe(1);
     const out = result.stdout + result.stderr;
     expect(out).toContain('No matching files found');
+  });
+
+  test('accepts the assembly provider before validating matched files', () => {
+    const pattern = path.join(tmpDir, 'definitely-not-here-assembly-*.mp3');
+    const result = runCli(['--provider', 'assembly', pattern]);
+    expect(result.status).toBe(1);
+    const out = result.stdout + result.stderr;
+    expect(out).toContain('TRANSCRIPTION CLI (AssemblyAI)');
+    expect(out).toContain('No matching files found');
+  });
+
+  test('does not require an assembly key when no files match', () => {
+    const pattern = path.join(tmpDir, 'definitely-not-here-no-key-*.mp3');
+    const result = runCli(['--provider', 'assembly', pattern], {
+      env: {
+        ASSEMBLYAI_API_KEY: '',
+        ASSEMBLY_AI_KEY: '',
+        ASSEMBLYAI_TOKEN: '',
+      },
+    });
+    expect(result.status).toBe(1);
+    const out = result.stdout + result.stderr;
+    expect(out).toContain('No matching files found');
+    expect(out).not.toContain('Missing AssemblyAI API key');
+  });
+
+  test('requires an assembly key when a file needs transcription', () => {
+    const inputPath = path.join(tmpDir, 'needs-assembly-key.mp3');
+    fs.writeFileSync(inputPath, 'not real audio');
+
+    try {
+      const result = runCli(['--provider', 'assembly', inputPath], {
+        env: {
+          ASSEMBLYAI_API_KEY: '',
+          ASSEMBLY_AI_KEY: '',
+          ASSEMBLYAI_TOKEN: '',
+        },
+      });
+      expect(result.status).toBe(1);
+      const out = result.stdout + result.stderr;
+      expect(out).toContain('Missing AssemblyAI API key');
+    } finally {
+      fs.rmSync(inputPath, { force: true });
+    }
+  });
+
+  test('exits with code 1 for an unsupported provider', () => {
+    const result = runCli(['--provider', 'unknown', 'file.mp3']);
+    expect(result.status).toBe(1);
+    const out = result.stdout + result.stderr;
+    expect(out).toContain('Unsupported provider');
+    expect(out).toContain('--provider <deepgram|assembly>');
   });
 });

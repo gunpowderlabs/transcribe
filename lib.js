@@ -1,4 +1,5 @@
 import { config as loadEnv } from 'dotenv';
+import os from 'os';
 import path from 'path';
 
 // Deepgram pricing information (as of March 2025)
@@ -14,19 +15,75 @@ export const PRICING = {
   'nova-3-whisper': 0.0097,
 };
 
+// AssemblyAI pricing information (as of July 2026)
+export const ASSEMBLYAI_PRICING = {
+  'universal-3-5-pro': 0.21 / 60,
+  'universal-2': 0.15 / 60,
+  speakerDiarization: 0.02 / 60,
+};
+
 export const DEFAULT_MODEL = 'nova-3';
 export const DEFAULT_DIARIZE_MODEL = 'latest';
+export const DEFAULT_PROVIDER = 'deepgram';
+export const DEFAULT_ASSEMBLYAI_MODEL = 'universal-3-5-pro';
+export const DEFAULT_ASSEMBLYAI_BASE_URL = 'https://api.assemblyai.com';
+export const DEFAULT_ASSEMBLYAI_SPEECH_MODELS = [
+  DEFAULT_ASSEMBLYAI_MODEL,
+  'universal-2',
+];
+export const ASSEMBLYAI_API_KEY_ENV_VARS = [
+  'ASSEMBLYAI_API_KEY',
+  'ASSEMBLY_AI_KEY',
+  'ASSEMBLYAI_TOKEN',
+];
 
-const KNOWN_FLAGS = new Set(['--speakers', '--version']);
+const PROVIDER_ALIASES = {
+  deepgram: 'deepgram',
+  dg: 'deepgram',
+  assembly: 'assembly',
+  assemblyai: 'assembly',
+  aai: 'assembly',
+};
+
+export function normalizeProvider(provider) {
+  const normalized = String(provider || DEFAULT_PROVIDER).trim().toLowerCase();
+  const providerName = PROVIDER_ALIASES[normalized];
+
+  if (!providerName) {
+    throw new Error(`Unsupported provider "${provider}". Use "deepgram" or "assembly".`);
+  }
+
+  return providerName;
+}
 
 export function parseArgs(args) {
-  const options = { speakers: false, version: false, filePatterns: [] };
+  const options = {
+    speakers: false,
+    version: false,
+    provider: DEFAULT_PROVIDER,
+    filePatterns: [],
+  };
 
-  for (const arg of args) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+
     if (arg === '--speakers') {
       options.speakers = true;
     } else if (arg === '--version') {
       options.version = true;
+    } else if (arg === '--provider') {
+      const provider = args[index + 1];
+      if (!provider || provider.startsWith('--')) {
+        throw new Error('--provider requires a value: "deepgram" or "assembly".');
+      }
+      options.provider = normalizeProvider(provider);
+      index++;
+    } else if (arg.startsWith('--provider=')) {
+      const provider = arg.slice('--provider='.length);
+      if (!provider) {
+        throw new Error('--provider requires a value: "deepgram" or "assembly".');
+      }
+      options.provider = normalizeProvider(provider);
     } else {
       options.filePatterns.push(arg);
     }
@@ -84,8 +141,82 @@ export function buildDeepgramOptions({ speakers = false } = {}) {
   return options;
 }
 
-export function loadCliEnv(cliDirectory) {
-  return loadEnv({ path: path.join(cliDirectory, '.env') });
+export function buildAssemblyAIOptions({ speakers = false } = {}) {
+  return {
+    speech_models: [...DEFAULT_ASSEMBLYAI_SPEECH_MODELS],
+    speaker_labels: speakers,
+  };
+}
+
+function normalizeAssemblyAIModelName(modelName) {
+  if (!modelName) return null;
+
+  const normalized = String(modelName).toLowerCase();
+
+  if (normalized.includes('universal-2')) return 'universal-2';
+  if (normalized.includes('universal-3')) return DEFAULT_ASSEMBLYAI_MODEL;
+
+  return modelName;
+}
+
+export function calculateAssemblyAICost(
+  durationInSeconds,
+  modelName,
+  { speakers = false } = {}
+) {
+  const normalizedModel = normalizeAssemblyAIModelName(modelName);
+  const model = normalizedModel || DEFAULT_ASSEMBLYAI_MODEL;
+  const basePricePerMinute = ASSEMBLYAI_PRICING[model] ||
+    ASSEMBLYAI_PRICING[DEFAULT_ASSEMBLYAI_MODEL];
+  const speakerPricePerMinute = speakers ? ASSEMBLYAI_PRICING.speakerDiarization : 0;
+  const pricePerMinute = basePricePerMinute + speakerPricePerMinute;
+  const durationInMinutes = durationInSeconds / 60;
+  const estimatedCost = durationInMinutes * pricePerMinute;
+
+  return {
+    model,
+    pricePerMinute,
+    durationInMinutes,
+    estimatedCost,
+  };
+}
+
+export function getAssemblyAIApiKey(env = process.env) {
+  for (const envVar of ASSEMBLYAI_API_KEY_ENV_VARS) {
+    if (env[envVar]) return env[envVar];
+  }
+
+  return null;
+}
+
+export function formatAssemblyAITranscript(
+  { text = '', utterances = [] } = {},
+  { speakers = false } = {}
+) {
+  if (speakers && Array.isArray(utterances) && utterances.length > 0) {
+    return utterances
+      .map((utterance) => `Speaker ${utterance.speaker}: ${utterance.text}`)
+      .join('\n\n');
+  }
+
+  return text || '';
+}
+
+export function loadCliEnv(
+  cliDirectory,
+  { homeEnvPath = path.join(os.homedir(), '.env.local') } = {}
+) {
+  const projectResult = loadEnv({ path: path.join(cliDirectory, '.env') });
+  const homeResult = loadEnv({ path: homeEnvPath });
+
+  return {
+    parsed: {
+      ...(homeResult.parsed || {}),
+      ...(projectResult.parsed || {}),
+    },
+    project: projectResult,
+    home: homeResult,
+  };
 }
 
 function findSpeakerForParagraph(paragraph, words) {

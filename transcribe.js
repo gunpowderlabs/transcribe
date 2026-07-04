@@ -10,6 +10,7 @@ process.emitWarning = (warning, ...args) => {
 process._originalEmitWarning = process.emitWarning;
 
 import { createClient } from '@deepgram/sdk';
+import { AssemblyAI } from 'assemblyai';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -20,12 +21,20 @@ import ora from 'ora';
 import Table from 'cli-table3';
 import cliProgress from 'cli-progress';
 import {
+  ASSEMBLYAI_API_KEY_ENV_VARS,
   buildDeepgramOptions,
+  buildAssemblyAIOptions,
+  calculateAssemblyAICost,
   calculateCost,
   deriveOutputPath,
+  DEFAULT_ASSEMBLYAI_BASE_URL,
   DEFAULT_DIARIZE_MODEL,
+  DEFAULT_PROVIDER,
+  formatAssemblyAITranscript,
   formatTranscript,
+  getAssemblyAIApiKey,
   loadCliEnv,
+  normalizeProvider,
   parseArgs,
 } from './lib.js';
 
@@ -43,7 +52,7 @@ if (!fs.existsSync(LOGS_DIR)) {
 }
 
 // Set up log file
-const LOG_FILE = path.join(LOGS_DIR, `deepgram-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
+const LOG_FILE = path.join(LOGS_DIR, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
 
 // Create a write stream to the log file
 const logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
@@ -162,7 +171,138 @@ const logger = {
   }
 };
 
+const PROVIDER_LABELS = {
+  deepgram: 'Deepgram',
+  assembly: 'AssemblyAI',
+};
+
+function getProviderLabel(provider) {
+  return PROVIDER_LABELS[provider] || provider;
+}
+
+function getProviderApiKey(provider) {
+  if (provider === 'assembly') {
+    return getAssemblyAIApiKey();
+  }
+
+  return process.env.DEEPGRAM_API_KEY || null;
+}
+
+function getMissingApiKeyMessage(provider) {
+  if (provider === 'assembly') {
+    return `Missing AssemblyAI API key. Set ${ASSEMBLYAI_API_KEY_ENV_VARS.join(' or ')} in ~/.env.local or your environment.`;
+  }
+
+  return 'Missing Deepgram API key. Set DEEPGRAM_API_KEY in .env or your environment.';
+}
+
+function getAssemblyAIModelUsed(transcript) {
+  return transcript.speech_model_used ||
+    transcript.json_response?.speech_model_used ||
+    transcript.speech_model ||
+    transcript.json_response?.speech_model ||
+    null;
+}
+
+function getAssemblyAIDurationSeconds(transcript) {
+  return Number(
+    transcript.audio_duration ||
+    transcript.json_response?.audio_duration ||
+    transcript.audio_duration_seconds ||
+    0
+  );
+}
+
+async function transcribeWithDeepgram(fileBuffer, options) {
+  const apiKey = getProviderApiKey('deepgram');
+  if (!apiKey) {
+    throw new Error(getMissingApiKeyMessage('deepgram'));
+  }
+
+  const deepgram = createClient(apiKey);
+  const deepgramOptions = buildDeepgramOptions(options);
+  const { result, error } = await deepgram.listen.prerecorded.transcribeFile(
+    fileBuffer,
+    deepgramOptions
+  );
+
+  if (error) throw error;
+
+  const alternative = result.results.channels[0].alternatives[0];
+  const transcript = alternative.transcript;
+  const paragraphs = alternative.paragraphs?.paragraphs || [];
+  const words = alternative.words || [];
+
+  const formattedText = formatTranscript({
+    transcript,
+    paragraphs,
+    words,
+    speakers: options.speakers,
+  });
+
+  const costInfo = calculateCost(result.metadata.duration, result.metadata.model_info);
+
+  return {
+    formattedText,
+    duration: result.metadata.duration,
+    costInfo,
+    debugMetadata: {
+      duration: result.metadata.duration,
+      channels: result.metadata.channels,
+      model: result.metadata.model_info,
+      request_id: result.metadata.request_id,
+      diarize_model: options.speakers ? DEFAULT_DIARIZE_MODEL : undefined,
+    },
+  };
+}
+
+async function transcribeWithAssemblyAI(inputFilePath, options) {
+  const apiKey = getProviderApiKey('assembly');
+  if (!apiKey) {
+    throw new Error(getMissingApiKeyMessage('assembly'));
+  }
+
+  const client = new AssemblyAI({
+    apiKey,
+    baseUrl: process.env.ASSEMBLYAI_BASE_URL || DEFAULT_ASSEMBLYAI_BASE_URL,
+  });
+  const transcript = await client.transcripts.transcribe({
+    audio: inputFilePath,
+    ...buildAssemblyAIOptions(options),
+  });
+
+  if (transcript.status === 'error') {
+    throw new Error(`AssemblyAI transcription failed: ${transcript.error || 'unknown error'}`);
+  }
+
+  const duration = getAssemblyAIDurationSeconds(transcript);
+  const model = getAssemblyAIModelUsed(transcript);
+  const costInfo = calculateAssemblyAICost(duration, model, {
+    speakers: options.speakers,
+  });
+  const formattedText = formatAssemblyAITranscript(transcript, {
+    speakers: options.speakers,
+  });
+
+  return {
+    formattedText,
+    duration,
+    costInfo,
+    debugMetadata: {
+      id: transcript.id,
+      status: transcript.status,
+      speech_model_used: model,
+      audio_duration: duration,
+      base_url: process.env.ASSEMBLYAI_BASE_URL || DEFAULT_ASSEMBLYAI_BASE_URL,
+      speaker_labels: options.speakers,
+    },
+  };
+}
+
 const transcribeFile = async (inputFilePath, options = {}) => {
+  const provider = options.provider || DEFAULT_PROVIDER;
+  const providerName = getProviderLabel(provider);
+
   // Set status for UI updates
   cliStatus.isProcessing = true;
   cliStatus.currentFile = path.basename(inputFilePath);
@@ -186,6 +326,7 @@ const transcribeFile = async (inputFilePath, options = {}) => {
       cliStatus.fileResults.push({
         file: inputFilePath,
         filename: path.basename(inputFilePath),
+        provider: providerName,
         cost: 0, // No cost since we're skipping
         duration: 0, // We don't know without processing
         model: 'skipped',
@@ -206,58 +347,32 @@ const transcribeFile = async (inputFilePath, options = {}) => {
   
   // Log to file only
   logger.fileLog(`Processing: ${inputFilePath}`);
-  
-  // STEP 1: Create a Deepgram client using the API key
-  const deepgram = createClient(process.env.DEEPGRAM_API_KEY);
 
   try {
     // Read the file and get its stats
-    spinner.text = `Reading file: ${cliStatus.currentFile}`;
-    const fileBuffer = fs.readFileSync(inputFilePath);
+    spinner.text = `Reading file stats: ${cliStatus.currentFile}`;
     const fileStats = fs.statSync(inputFilePath);
     const fileSizeMB = (fileStats.size / (1024 * 1024)).toFixed(2);
     
     // Update spinner with file size info
-    spinner.text = `Sending ${fileSizeMB} MB to Deepgram API: ${cliStatus.currentFile}`;
-    
-    // Configure the Deepgram options
-    const deepgramOptions = buildDeepgramOptions(options);
-    
-    // Add speaker diarization if requested
+    spinner.text = `Sending ${fileSizeMB} MB to ${providerName} API: ${cliStatus.currentFile}`;
+
     if (options.speakers) {
-      spinner.text = `Sending ${fileSizeMB} MB to Deepgram API with ${DEFAULT_DIARIZE_MODEL} speaker diarization: ${cliStatus.currentFile}`;
+      spinner.text = `Sending ${fileSizeMB} MB to ${providerName} API with speaker diarization: ${cliStatus.currentFile}`;
     }
-    
-    // STEP 2: Call the transcribeFile method with the audio payload and options
-    const { result, error } = await deepgram.listen.prerecorded.transcribeFile(
-      fileBuffer,
-      deepgramOptions
-    );
 
-    if (error) throw error;
-
-    // STEP 4: Extract the transcript
-    const alternative = result.results.channels[0].alternatives[0];
-    const transcript = alternative.transcript;
-    const paragraphs = alternative.paragraphs?.paragraphs || [];
-    const words = alternative.words || [];
-
-    const formattedText = formatTranscript({
-      transcript,
-      paragraphs,
-      words,
-      speakers: options.speakers,
-    });
-
-    // Calculate the cost
-    const costInfo = calculateCost(result.metadata.duration, result.metadata.model_info);
+    const transcriptionResult = provider === 'assembly'
+      ? await transcribeWithAssemblyAI(inputFilePath, options)
+      : await transcribeWithDeepgram(fs.readFileSync(inputFilePath), options);
+    const { costInfo, duration, formattedText } = transcriptionResult;
     
     // Store result in CLI status for batch summary
     cliStatus.fileResults.push({
       file: inputFilePath,
       filename: path.basename(inputFilePath),
+      provider: providerName,
       cost: costInfo.estimatedCost,
-      duration: result.metadata.duration,
+      duration,
       model: costInfo.model,
       fileSize: fileSizeMB,
       charactersGenerated: formattedText.length,
@@ -270,36 +385,31 @@ const transcribeFile = async (inputFilePath, options = {}) => {
     fs.writeFileSync(outputPath, formattedText);
     
     // Create a success message that indicates if speaker diarization was used
-    const speakerInfo = options.speakers ? ` with ${DEFAULT_DIARIZE_MODEL} speaker diarization` : '';
+    const speakerInfo = options.speakers ? ' with speaker diarization' : '';
     
     // Update spinner with success message
-    spinner.succeed(chalk.green(`Processed${speakerInfo}: ${cliStatus.currentFile} (${(result.metadata.duration / 60).toFixed(2)} min, $${costInfo.estimatedCost.toFixed(4)})`));
+    spinner.succeed(chalk.green(`Processed via ${providerName}${speakerInfo}: ${cliStatus.currentFile} (${(duration / 60).toFixed(2)} min, $${costInfo.estimatedCost.toFixed(4)})`));
     
     // If speakers flag is set, inform user to run assign-speakers tool
     if (options.speakers) {
       console.log(chalk.yellow(`  → To assign speaker names, run: assign-speakers "${outputPath}"`));
-      logger.fileLog(`Speaker diarization (${DEFAULT_DIARIZE_MODEL}) complete. Run 'assign-speakers "${outputPath}"' to assign speaker names.`);
+      logger.fileLog(`Speaker diarization complete via ${providerName}. Run 'assign-speakers "${outputPath}"' to assign speaker names.`);
     }
     cliStatus.isProcessing = false;
     
     // Log detailed info to file
     logger.fileLog(`Transcription complete for ${inputFilePath}`);
-    logger.fileLog(`Duration: ${result.metadata.duration.toFixed(2)} seconds (${(result.metadata.duration / 60).toFixed(2)} minutes)`);
+    logger.fileLog(`Provider: ${providerName}`);
+    logger.fileLog(`Duration: ${duration.toFixed(2)} seconds (${(duration / 60).toFixed(2)} minutes)`);
     logger.fileLog(`Model: ${costInfo.model}`);
-    logger.fileLog(`Speaker Diarization: ${options.speakers ? `Enabled (${DEFAULT_DIARIZE_MODEL})` : 'Disabled'}`);
+    logger.fileLog(`Speaker Diarization: ${options.speakers ? 'Enabled' : 'Disabled'}`);
     logger.fileLog(`Cost: $${costInfo.estimatedCost.toFixed(4)} ($${costInfo.pricePerMinute.toFixed(4)}/minute)`);
     logger.fileLog(`File size: ${fileSizeMB} MB`);
     logger.fileLog(`Transcript saved to: ${outputPath} (${formattedText.length} characters)`);
     
     // Include full metadata in debug logs
     if (process.env.DEBUG_LOGS === 'true') {
-      logger.fileLog(`Full Metadata: ${JSON.stringify({
-        duration: result.metadata.duration,
-        channels: result.metadata.channels,
-        model: result.metadata.model_info,
-        request_id: result.metadata.request_id,
-        diarize_model: options.speakers ? DEFAULT_DIARIZE_MODEL : undefined
-      }, null, 2)}`);
+      logger.fileLog(`Full Metadata: ${JSON.stringify(transcriptionResult.debugMetadata, null, 2)}`);
     }
     
     return true;
@@ -314,7 +424,34 @@ const transcribeFile = async (inputFilePath, options = {}) => {
 // Main function to process files
 const processFiles = async () => {
   // Parse command line arguments
-  const options = parseArgs(process.argv.slice(2));
+  let options;
+
+  try {
+    options = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    logger.error(err.message);
+    console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
+    console.log(chalk.yellow('Options:'));
+    console.log(chalk.yellow('  --provider <deepgram|assembly>'));
+    console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
+    console.log(chalk.yellow('  --version     Print the CLI version'));
+    logStream.end();
+    process.exit(1);
+  }
+
+  const hasProviderFlag = process.argv.slice(2).some((arg) =>
+    arg === '--provider' || arg.startsWith('--provider=')
+  );
+
+  if (!hasProviderFlag && process.env.TRANSCRIBE_PROVIDER) {
+    try {
+      options.provider = normalizeProvider(process.env.TRANSCRIBE_PROVIDER);
+    } catch (err) {
+      logger.error(err.message);
+      logStream.end();
+      process.exit(1);
+    }
+  }
 
   if (options.version) {
     console.log(VERSION);
@@ -328,25 +465,31 @@ const processFiles = async () => {
   process.stdout.write('\x1Bc');
   
   // Display a fancy header
-  console.log(chalk.bold.blue('\n📝 DEEPGRAM TRANSCRIPTION CLI 📝'));
+  const providerName = getProviderLabel(options.provider);
+  console.log(chalk.bold.blue(`\n📝 TRANSCRIPTION CLI (${providerName}) 📝`));
   console.log(chalk.blue('─'.repeat(50)));
   
   // Log startup info
-  logger.info(`Deepgram Transcription Started`);
+  logger.info(`${providerName} Transcription Started`);
   logger.fileLog(`Logging to file: ${LOG_FILE}`);
   
   if (options.filePatterns.length === 0) {
     logger.error("Please provide at least one file path or pattern as an argument");
     console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
     console.log(chalk.yellow('Options:'));
-    console.log(chalk.yellow('  --speakers    Enable speaker diarization using Deepgram diarize_model=latest'));
+    console.log(chalk.yellow('  --provider <deepgram|assembly>'));
+    console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
     console.log(chalk.yellow('  --version     Print the CLI version'));
     process.exit(1);
   }
 
   // Log options being used
+  logger.info(`Provider: ${providerName}`);
   if (options.speakers) {
-    logger.info(`Speaker diarization enabled (${DEFAULT_DIARIZE_MODEL})`);
+    const diarizationDetail = options.provider === 'deepgram'
+      ? ` (${DEFAULT_DIARIZE_MODEL})`
+      : '';
+    logger.info(`Speaker diarization enabled${diarizationDetail}`);
   }
   
   logger.info(`Processing patterns: ${options.filePatterns.join(', ')}`);
@@ -372,6 +515,15 @@ const processFiles = async () => {
   
   if (filesToProcess.length === 0) {
     spinner.fail(chalk.red("No matching files found for the provided patterns"));
+    process.exit(1);
+  }
+
+  const hasFilesToTranscribe = filesToProcess.some((file) =>
+    !fs.existsSync(deriveOutputPath(file))
+  );
+
+  if (hasFilesToTranscribe && !getProviderApiKey(options.provider)) {
+    logger.error(getMissingApiKeyMessage(options.provider));
     process.exit(1);
   }
   
@@ -413,6 +565,7 @@ const processFiles = async () => {
   // Add rows to the summary table
   summaryTable.push(
     ['Files Processed', `${chalk.green(cliStatus.filesProcessed)} of ${cliStatus.totalFiles}`],
+    ['Provider', `${chalk.cyan(providerName)}`],
     ['Total Audio Duration', `${chalk.yellow((totalDuration / 60).toFixed(2))} minutes`],
     ['Total Processing Time', `${chalk.yellow(processingDuration.toFixed(2))} seconds`],
     ['Total Estimated Cost', `${chalk.green('$' + cliStatus.totalCost.toFixed(4))}`],
@@ -431,6 +584,7 @@ const processFiles = async () => {
       head: [
         chalk.blue.bold('File'), 
         chalk.blue.bold('Status'),
+        chalk.blue.bold('Provider'),
         chalk.blue.bold('Duration (min)'), 
         chalk.blue.bold('Cost'), 
         chalk.blue.bold('Size (MB)'),
@@ -438,7 +592,7 @@ const processFiles = async () => {
         chalk.blue.bold('Speakers')
       ],
       style: { head: [], border: [] },
-      colWidths: [30, 10, 15, 15, 12, 10, 10]
+      colWidths: [30, 10, 12, 15, 15, 12, 18, 10]
     });
     
     // Sort by cost (most expensive first)
@@ -454,6 +608,7 @@ const processFiles = async () => {
       fileTable.push([
         chalk.white(result.filename),
         status,
+        chalk.cyan(result.provider),
         duration,
         cost,
         chalk.cyan(result.fileSize),
