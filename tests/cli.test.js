@@ -63,20 +63,21 @@ describe('CLI argument handling', () => {
     expect(out).toContain('Please provide at least one file path');
   });
 
-  test('exits with code 1 when no files match the provided patterns', () => {
+  test('defaults to AssemblyAI and exits with code 1 when no files match', () => {
     const pattern = path.join(tmpDir, 'definitely-not-here-*.mp3');
     const result = runCli([pattern]);
     expect(result.status).toBe(1);
     const out = result.stdout + result.stderr;
+    expect(out).toContain('TRANSCRIPTION CLI (AssemblyAI)');
     expect(out).toContain('No matching files found');
   });
 
-  test('accepts the assembly provider before validating matched files', () => {
-    const pattern = path.join(tmpDir, 'definitely-not-here-assembly-*.mp3');
-    const result = runCli(['--provider', 'assembly', pattern]);
+  test('accepts an explicit Deepgram override before validating matched files', () => {
+    const pattern = path.join(tmpDir, 'definitely-not-here-deepgram-*.mp3');
+    const result = runCli(['--provider', 'deepgram', pattern]);
     expect(result.status).toBe(1);
     const out = result.stdout + result.stderr;
-    expect(out).toContain('TRANSCRIPTION CLI (AssemblyAI)');
+    expect(out).toContain('TRANSCRIPTION CLI (Deepgram)');
     expect(out).toContain('No matching files found');
   });
 

@@ -2,6 +2,8 @@
 
 A command-line tool for batch transcribing audio files using Deepgram or AssemblyAI.
 
+AssemblyAI is the default provider, using Universal-3.5 Pro with Universal-2 as a fallback for languages it does not support. Use `--provider deepgram` to select Deepgram instead.
+
 ## Features
 
 - Transcribe individual files or batches using glob patterns
@@ -46,9 +48,9 @@ Transcribe a single file:
 bun transcribe.js path/to/audio.mp3
 ```
 
-Transcribe with AssemblyAI:
+Transcribe with Deepgram:
 ```bash
-bun transcribe.js --provider assembly path/to/audio.mp3
+bun transcribe.js --provider deepgram path/to/audio.mp3
 ```
 
 Transcribe using glob patterns:
@@ -68,15 +70,15 @@ Enable speaker diarization to identify different speakers in the audio:
 bun transcribe.js --speakers "recordings/meeting.mp3"
 ```
 
-This sends `diarize_model=latest` to Deepgram and formats the transcript with "Speaker 0:", "Speaker 1:", etc. prefixes.
+By default, this sends `speaker_labels=true` to AssemblyAI and formats the transcript from the returned utterances with "Speaker A:", "Speaker B:", etc. prefixes.
 
-With AssemblyAI, `--speakers` sends `speaker_labels=true` and formats the transcript from the returned utterances with "Speaker A:", "Speaker B:", etc. prefixes.
+With `--provider deepgram`, `--speakers` sends `diarize_model=latest` to Deepgram and formats the transcript with "Speaker 0:", "Speaker 1:", etc. prefixes.
 
 ### If Installed Globally
 
 ```bash
 transcribe "*.mp3"
-transcribe --provider assembly "*.mp3"
+transcribe --provider deepgram "*.mp3"
 ```
 
 ## Output
@@ -107,8 +109,8 @@ For AssemblyAI, the tool estimates costs using the current pre-recorded pricing 
 ## Environment Variables
 
 - `DEEPGRAM_API_KEY`: Your Deepgram API key for `--provider deepgram`
-- `ASSEMBLYAI_API_KEY`: Your AssemblyAI API key for `--provider assembly`
-- `TRANSCRIBE_PROVIDER`: Optional default provider, either `deepgram` or `assembly`
+- `ASSEMBLYAI_API_KEY`: Your AssemblyAI API key for the default provider (`assembly`)
+- `TRANSCRIBE_PROVIDER`: Optional default provider override, either `deepgram` or `assembly`; `--provider` takes precedence
 - `ASSEMBLYAI_BASE_URL`: Optional AssemblyAI REST base URL override, for example `https://api.eu.assemblyai.com`
 - `DEBUG_LOGS`: Set to 'true' to enable detailed metadata logging (optional)
 

@@ -432,7 +432,7 @@ const processFiles = async () => {
     logger.error(err.message);
     console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
     console.log(chalk.yellow('Options:'));
-    console.log(chalk.yellow('  --provider <deepgram|assembly>'));
+    console.log(chalk.yellow(`  --provider <deepgram|assembly>    Default: ${DEFAULT_PROVIDER}`));
     console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
     console.log(chalk.yellow('  --version     Print the CLI version'));
     logStream.end();
@@ -477,7 +477,7 @@ const processFiles = async () => {
     logger.error("Please provide at least one file path or pattern as an argument");
     console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
     console.log(chalk.yellow('Options:'));
-    console.log(chalk.yellow('  --provider <deepgram|assembly>'));
+    console.log(chalk.yellow(`  --provider <deepgram|assembly>    Default: ${DEFAULT_PROVIDER}`));
     console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
     console.log(chalk.yellow('  --version     Print the CLI version'));
     process.exit(1);
