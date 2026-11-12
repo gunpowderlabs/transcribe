@@ -46,9 +46,11 @@ const PACKAGE_JSON = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.js
 const VERSION = PACKAGE_JSON.version;
 
 // Create logs directory if it doesn't exist
-const LOGS_DIR = path.join(__dirname, 'logs');
+const LOGS_DIR = process.env.TRANSCRIBE_LOG_DIR
+  ? path.resolve(process.env.TRANSCRIBE_LOG_DIR)
+  : path.join(__dirname, 'logs');
 if (!fs.existsSync(LOGS_DIR)) {
-  fs.mkdirSync(LOGS_DIR);
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
 }
 
 // Set up log file

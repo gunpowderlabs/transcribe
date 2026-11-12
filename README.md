@@ -84,7 +84,7 @@ transcribe --provider deepgram "*.mp3"
 ## Output
 
 - Transcript files are saved with the same name as the input file plus `.txt` extension
-- Log files are stored in the `logs/` directory with timestamps
+- Log files are stored in the `logs/` directory with timestamps. Set `TRANSCRIBE_LOG_DIR` to override the directory (relative paths resolve from the working directory); missing directories are created automatically.
 - Console output provides real-time status and summary statistics
 
 ## Pricing
