@@ -38,6 +38,7 @@ export const ASSEMBLYAI_API_KEY_ENV_VARS = [
 ];
 
 const PROVIDER_ALIASES = {
+  gateway: 'gateway',
   deepgram: 'deepgram',
   dg: 'deepgram',
   assembly: 'assembly',
@@ -50,7 +51,7 @@ export function normalizeProvider(provider) {
   const providerName = PROVIDER_ALIASES[normalized];
 
   if (!providerName) {
-    throw new Error(`Unsupported provider "${provider}". Use "deepgram" or "assembly".`);
+    throw new Error(`Unsupported provider "${provider}". Use "gateway", "assembly", or "deepgram".`);
   }
 
   return providerName;
@@ -69,19 +70,27 @@ export function parseArgs(args) {
 
     if (arg === '--speakers') {
       options.speakers = true;
+    } else if (arg === '--raw-json') {
+      options.rawJson = true;
+    } else if (arg === '--keyterm') {
+      const term = args[++index]?.trim();
+      if (!term || term.startsWith('--')) {
+        throw new Error('--keyterm requires a word or phrase.');
+      }
+      (options.keyterms ??= []).push(term);
     } else if (arg === '--version') {
       options.version = true;
     } else if (arg === '--provider') {
       const provider = args[index + 1];
       if (!provider || provider.startsWith('--')) {
-        throw new Error('--provider requires a value: "deepgram" or "assembly".');
+        throw new Error('--provider requires a value: "gateway", "assembly", or "deepgram".');
       }
       options.provider = normalizeProvider(provider);
       index++;
     } else if (arg.startsWith('--provider=')) {
       const provider = arg.slice('--provider='.length);
       if (!provider) {
-        throw new Error('--provider requires a value: "deepgram" or "assembly".');
+        throw new Error('--provider requires a value: "gateway", "assembly", or "deepgram".');
       }
       options.provider = normalizeProvider(provider);
     } else {

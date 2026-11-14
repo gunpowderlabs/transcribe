@@ -20,6 +20,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
 import cliProgress from 'cli-progress';
+import { transcribeWithGateway } from './gateway.js';
 import {
   ASSEMBLYAI_API_KEY_ENV_VARS,
   buildDeepgramOptions,
@@ -174,6 +175,7 @@ const logger = {
 };
 
 const PROVIDER_LABELS = {
+  gateway: 'Vercel AI Gateway',
   deepgram: 'Deepgram',
   assembly: 'AssemblyAI',
 };
@@ -183,6 +185,7 @@ function getProviderLabel(provider) {
 }
 
 function getProviderApiKey(provider) {
+  if (provider === 'gateway') return process.env.AI_GATEWAY_API_KEY;
   if (provider === 'assembly') {
     return getAssemblyAIApiKey();
   }
@@ -191,6 +194,9 @@ function getProviderApiKey(provider) {
 }
 
 function getMissingApiKeyMessage(provider) {
+  if (provider === 'gateway') {
+    return 'Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY in ~/.env.local or your environment.';
+  }
   if (provider === 'assembly') {
     return `Missing AssemblyAI API key. Set ${ASSEMBLYAI_API_KEY_ENV_VARS.join(' or ')} in ~/.env.local or your environment.`;
   }
@@ -363,11 +369,27 @@ const transcribeFile = async (inputFilePath, options = {}) => {
       spinner.text = `Sending ${fileSizeMB} MB to ${providerName} API with speaker diarization: ${cliStatus.currentFile}`;
     }
 
-    const transcriptionResult = provider === 'assembly'
-      ? await transcribeWithAssemblyAI(inputFilePath, options)
-      : await transcribeWithDeepgram(fs.readFileSync(inputFilePath), options);
+    let transcriptionResult;
+    switch (provider) {
+      case 'gateway':
+        transcriptionResult = await transcribeWithGateway(inputFilePath, options, getProviderApiKey(provider));
+        break;
+      case 'assembly':
+        transcriptionResult = await transcribeWithAssemblyAI(inputFilePath, options);
+        break;
+      case 'deepgram':
+        transcriptionResult = await transcribeWithDeepgram(fs.readFileSync(inputFilePath), options);
+        break;
+    }
     const { costInfo, duration, formattedText } = transcriptionResult;
     
+    if (options.rawJson) {
+      const rawPath = outputPath.replace(/\.txt$/, '.transcript.raw.json');
+      fs.writeFileSync(rawPath, JSON.stringify(transcriptionResult.rawResponse, null, 2) + '\n', { mode: 0o600 });
+      logger.fileLog(`Raw transcript saved to: ${rawPath}`);
+    }
+    fs.writeFileSync(outputPath, formattedText);
+
     // Store result in CLI status for batch summary
     cliStatus.fileResults.push({
       file: inputFilePath,
@@ -382,9 +404,6 @@ const transcribeFile = async (inputFilePath, options = {}) => {
     });
     cliStatus.totalCost += costInfo.estimatedCost;
     cliStatus.filesProcessed++;
-    
-    // STEP 5: Write the transcript to a file without printing it
-    fs.writeFileSync(outputPath, formattedText);
     
     // Create a success message that indicates if speaker diarization was used
     const speakerInfo = options.speakers ? ' with speaker diarization' : '';
@@ -434,8 +453,10 @@ const processFiles = async () => {
     logger.error(err.message);
     console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
     console.log(chalk.yellow('Options:'));
-    console.log(chalk.yellow(`  --provider <deepgram|assembly>    Default: ${DEFAULT_PROVIDER}`));
+    console.log(chalk.yellow(`  --provider <gateway|assembly|deepgram>    Default: ${DEFAULT_PROVIDER}`));
     console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
+    console.log(chalk.yellow('  --raw-json    Save the Gateway response with word timestamps'));
+    console.log(chalk.yellow('  --keyterm     Bias Gateway transcription toward a word or phrase (repeatable)'));
     console.log(chalk.yellow('  --version     Print the CLI version'));
     logStream.end();
     process.exit(1);
@@ -479,10 +500,19 @@ const processFiles = async () => {
     logger.error("Please provide at least one file path or pattern as an argument");
     console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
     console.log(chalk.yellow('Options:'));
-    console.log(chalk.yellow(`  --provider <deepgram|assembly>    Default: ${DEFAULT_PROVIDER}`));
+    console.log(chalk.yellow(`  --provider <gateway|assembly|deepgram>    Default: ${DEFAULT_PROVIDER}`));
     console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
+    console.log(chalk.yellow('  --raw-json    Save the Gateway response with word timestamps'));
+    console.log(chalk.yellow('  --keyterm     Bias Gateway transcription toward a word or phrase (repeatable)'));
     console.log(chalk.yellow('  --version     Print the CLI version'));
     process.exit(1);
+  }
+
+  if (options.provider !== 'gateway' && (options.rawJson || options.keyterms?.length)) {
+    logger.error('--raw-json and --keyterm require --provider gateway.');
+    process.exitCode = 1;
+    logStream.end();
+    return;
   }
 
   // Log options being used
@@ -624,7 +654,12 @@ const processFiles = async () => {
   }
   
   // Final success message
-  console.log('\n' + chalk.green.bold('✨ Transcription complete! ✨'));
+  if (cliStatus.filesProcessed < cliStatus.totalFiles) {
+    console.log('\n' + chalk.red.bold('Transcription failed for one or more files.'));
+    process.exitCode = 1;
+  } else {
+    console.log('\n' + chalk.green.bold('✨ Transcription complete! ✨'));
+  }
   console.log(chalk.blue('─'.repeat(50)) + '\n');
   
   // Log to file for record keeping

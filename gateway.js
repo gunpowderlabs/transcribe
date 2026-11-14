@@ -1,0 +1,109 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+const GATEWAY_MODEL = 'microsoft/mai-transcribe-2';
+const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v4/ai/transcription-model';
+const PRICE_PER_MINUTE = 0.10 / 60;
+const AUDIO_MEDIA_TYPES = {
+  '.flac': 'audio/flac',
+  '.mp3': 'audio/mpeg',
+  '.opus': 'audio/ogg',
+  '.wav': 'audio/wav',
+};
+const run = promisify(execFile);
+
+async function readAudio(filePath) {
+  const mediaType = AUDIO_MEDIA_TYPES[path.extname(filePath).toLowerCase()];
+  if (mediaType) {
+    return { audio: await readFile(filePath, 'base64'), mediaType };
+  }
+
+  const directory = await mkdtemp(path.join(tmpdir(), 'transcribe-audio-'));
+  const audioPath = path.join(directory, 'audio.mp3');
+  try {
+    await run('ffmpeg', [
+      '-nostdin', '-loglevel', 'error', '-i', path.resolve(filePath),
+      '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-b:a', '48k', audioPath,
+    ]);
+    return { audio: await readFile(audioPath, 'base64'), mediaType: 'audio/mpeg' };
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new Error('FFmpeg is required to convert this input to a supported audio format.');
+    }
+    throw error;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+/** Format Azure phrases using the speaker IDs in the Gateway response. */
+function formatGatewayTranscript(result, speakers) {
+  if (typeof result.text !== 'string') {
+    throw new Error('AI Gateway did not return transcript text.');
+  }
+  if (!speakers || !result.text.trim()) return result.text;
+
+  const phrases = result.providerMetadata?.azure?.phrases?.filter(phrase => phrase.text?.trim());
+  if (!phrases?.some(phrase => phrase.speaker != null)) {
+    throw new Error('AI Gateway returned text without the requested speaker labels.');
+  }
+
+  return phrases
+    .map(phrase => `Speaker ${phrase.speaker ?? 'unknown'}: ${phrase.text}`)
+    .join('\n\n');
+}
+
+/** Transcribe a recording with Microsoft MAI-Transcribe-2 through Vercel AI Gateway. */
+export async function transcribeWithGateway(filePath, { speakers, rawJson, keyterms }, apiKey) {
+  const audio = await readAudio(filePath);
+  const response = await fetch(GATEWAY_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'ai-gateway-protocol-version': '0.0.1',
+      'ai-transcription-model-specification-version': '4',
+      'ai-model-id': GATEWAY_MODEL,
+    },
+    body: JSON.stringify({
+      ...audio,
+      providerOptions: {
+        azure: {
+          timestamps: rawJson ? 'word' : 'segment',
+          diarization: speakers ? { enabled: true } : undefined,
+          phraseList: keyterms?.length ? { phrases: keyterms } : undefined,
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(10 * 60 * 1000),
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const message = body?.error?.message ?? response.statusText;
+    throw new Error(`AI Gateway transcription failed (HTTP ${response.status}): ${message}`);
+  }
+
+  const result = await response.json();
+  const gateway = result.providerMetadata?.gateway;
+  const duration = result.durationInSeconds ?? 0;
+  const model = gateway?.routing?.canonicalSlug ?? GATEWAY_MODEL;
+  return {
+    formattedText: formatGatewayTranscript(result, speakers),
+    duration,
+    costInfo: {
+      model,
+      pricePerMinute: PRICE_PER_MINUTE,
+      estimatedCost: gateway?.cost == null ? duration / 60 * PRICE_PER_MINUTE : Number(gateway.cost),
+    },
+    rawResponse: result,
+    debugMetadata: {
+      generationId: gateway?.generationId,
+      provider: gateway?.routing?.finalProvider,
+      warnings: result.warnings,
+    },
+  };
+}

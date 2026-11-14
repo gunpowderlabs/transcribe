@@ -107,6 +107,20 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['--provider'])).toThrow('--provider requires a value');
   });
 
+  test('accepts multiple Gateway vocabulary hints and a quoted file pattern', () => {
+    const options = parseArgs([
+      '--provider', 'gateway', '--raw-json', '--keyterm', 'AI Gateway',
+      '--keyterm', 'MAI-Transcribe', 'recordings/*.mp3',
+    ]);
+
+    expect(options).toMatchObject({
+      provider: 'gateway',
+      rawJson: true,
+      keyterms: ['AI Gateway', 'MAI-Transcribe'],
+      filePatterns: ['recordings/*.mp3'],
+    });
+  });
+
   test('rejects unsupported providers', () => {
     expect(() => parseArgs(['--provider', 'other'])).toThrow('Unsupported provider');
   });

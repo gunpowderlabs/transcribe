@@ -28,6 +28,8 @@ function runCli(args = [], { env = {} } = {}) {
       ...process.env,
       DEEPGRAM_API_KEY: 'test-key-not-used',
       ASSEMBLYAI_API_KEY: 'test-assembly-key-not-used',
+      AI_GATEWAY_API_KEY: '',
+      TRANSCRIBE_LOG_DIR: path.join(tmpDir, 'logs'),
       TRANSCRIBE_PROVIDER: '',
       // Force chalk to emit no color so we can match plain strings.
       FORCE_COLOR: '0',
@@ -121,6 +123,16 @@ describe('CLI argument handling', () => {
     expect(result.status).toBe(1);
     const out = result.stdout + result.stderr;
     expect(out).toContain('Unsupported provider');
-    expect(out).toContain('--provider <deepgram|assembly>');
+    expect(out).toContain('--provider <gateway|assembly|deepgram>');
+  });
+
+  test('requires Gateway credentials before processing a new recording', () => {
+    const inputPath = path.join(tmpDir, 'needs-gateway-key.mp3');
+    fs.writeFileSync(inputPath, 'not real audio');
+
+    const result = runCli(['--provider', 'gateway', '--speakers', inputPath]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Missing Vercel AI Gateway API key');
+    expect(fs.existsSync(path.join(tmpDir, 'needs-gateway-key.txt'))).toBe(false);
   });
 });

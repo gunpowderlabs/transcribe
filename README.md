@@ -1,13 +1,13 @@
 # Transcription CLI
 
-A command-line tool for batch transcribing audio files using Deepgram or AssemblyAI.
+A command-line tool for batch transcribing recordings through Vercel AI Gateway, AssemblyAI, or Deepgram.
 
-AssemblyAI is the default provider, using Universal-3.5 Pro with Universal-2 as a fallback for languages it does not support. Use `--provider deepgram` to select Deepgram instead.
+Use `--provider gateway` for Microsoft MAI-Transcribe-2. Without a provider flag or environment override, the CLI uses AssemblyAI Universal-3.5 Pro with Universal-2 as its language fallback.
 
 ## Features
 
 - Transcribe individual files or batches using glob patterns
-- Choose Deepgram or AssemblyAI as the transcription provider
+- Choose Vercel AI Gateway, AssemblyAI, or Deepgram as the transcription provider
 - Smart formatting with paragraph segmentation
 - Speaker diarization via the `--speakers` flag
 - Progress tracking and detailed logs
@@ -30,6 +30,7 @@ AssemblyAI is the default provider, using Universal-3.5 Pro with Universal-2 as 
 
 3. Create a `.env` file or add keys to `~/.env.local`:
    ```
+   AI_GATEWAY_API_KEY=your_api_key_here
    DEEPGRAM_API_KEY=your_api_key_here
    ASSEMBLYAI_API_KEY=your_api_key_here
    ```
@@ -47,6 +48,13 @@ Transcribe a single file:
 ```bash
 bun transcribe.js path/to/audio.mp3
 ```
+
+Transcribe with Microsoft MAI-Transcribe-2 through Vercel AI Gateway:
+```bash
+transcribe --provider gateway --speakers "recordings/*.mp3"
+```
+
+The Gateway path sends MP3, WAV, FLAC, and Opus files directly. It uses FFmpeg to extract or convert audio from other media formats, including MP4 and M4A. With `--speakers` it writes speaker turns from Microsoft's returned speaker IDs. Use `--raw-json` to also save `<basename>.transcript.raw.json` with word timestamps, and repeat `--keyterm "word or phrase"` for each vocabulary hint. These options apply to new transcriptions.
 
 Transcribe with Deepgram:
 ```bash
@@ -89,6 +97,8 @@ transcribe --provider deepgram "*.mp3"
 
 ## Pricing
 
+The Gateway path reports the cost returned by Vercel when available. The listed rate for MAI-Transcribe-2 is $0.10 per hour of audio.
+
 The tool calculates estimated costs based on Deepgram's pricing (as of March 2025):
 
 | Model | Price per Minute |
@@ -108,9 +118,10 @@ For AssemblyAI, the tool estimates costs using the current pre-recorded pricing 
 
 ## Environment Variables
 
+- `AI_GATEWAY_API_KEY`: Your Vercel AI Gateway API key for `--provider gateway`
 - `DEEPGRAM_API_KEY`: Your Deepgram API key for `--provider deepgram`
 - `ASSEMBLYAI_API_KEY`: Your AssemblyAI API key for the default provider (`assembly`)
-- `TRANSCRIBE_PROVIDER`: Optional default provider override, either `deepgram` or `assembly`; `--provider` takes precedence
+- `TRANSCRIBE_PROVIDER`: Optional default provider override (`gateway`, `assembly`, or `deepgram`). The `--provider` flag takes precedence.
 - `ASSEMBLYAI_BASE_URL`: Optional AssemblyAI REST base URL override, for example `https://api.eu.assemblyai.com`
 - `DEBUG_LOGS`: Set to 'true' to enable detailed metadata logging (optional)
 
