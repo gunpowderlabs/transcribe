@@ -24,7 +24,7 @@ export const ASSEMBLYAI_PRICING = {
 
 export const DEFAULT_MODEL = 'nova-3';
 export const DEFAULT_DIARIZE_MODEL = 'latest';
-export const DEFAULT_PROVIDER = 'assembly';
+export const DEFAULT_PROVIDER = 'gateway';
 export const DEFAULT_ASSEMBLYAI_MODEL = 'universal-3-5-pro';
 export const DEFAULT_ASSEMBLYAI_BASE_URL = 'https://api.assemblyai.com';
 export const DEFAULT_ASSEMBLYAI_SPEECH_MODELS = [

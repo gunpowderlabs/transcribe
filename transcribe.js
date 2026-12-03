@@ -509,7 +509,7 @@ const processFiles = async () => {
   }
 
   if (options.provider !== 'gateway' && (options.rawJson || options.keyterms?.length)) {
-    logger.error('--raw-json and --keyterm require --provider gateway.');
+    logger.error('--raw-json and --keyterm require the Gateway provider.');
     process.exitCode = 1;
     logStream.end();
     return;

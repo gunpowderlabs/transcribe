@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
-const GATEWAY_MODEL = 'microsoft/mai-transcribe-2';
+const GATEWAY_MODEL = 'microsoft/mai-transcribe-2.5';
 const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v4/ai/transcription-model';
 const PRICE_PER_MINUTE = 0.10 / 60;
 const AUDIO_MEDIA_TYPES = {
@@ -56,7 +56,7 @@ function formatGatewayTranscript(result, speakers) {
     .join('\n\n');
 }
 
-/** Transcribe a recording with Microsoft MAI-Transcribe-2 through Vercel AI Gateway. */
+/** Transcribe a recording through Vercel AI Gateway. */
 export async function transcribeWithGateway(filePath, { speakers, rawJson, keyterms }, apiKey) {
   const audio = await readAudio(filePath);
   const response = await fetch(GATEWAY_URL, {

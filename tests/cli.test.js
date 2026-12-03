@@ -21,8 +21,9 @@ afterAll(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-function runCli(args = [], { env = {} } = {}) {
-  return spawnSync('bun', [CLI_PATH, ...args], {
+function runCli(args = [], { env = {}, preload } = {}) {
+  const bunArgs = preload ? ['--preload', preload] : [];
+  return spawnSync('bun', [...bunArgs, CLI_PATH, ...args], {
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -65,12 +66,12 @@ describe('CLI argument handling', () => {
     expect(out).toContain('Please provide at least one file path');
   });
 
-  test('defaults to AssemblyAI and exits with code 1 when no files match', () => {
+  test('defaults to Gateway and exits with code 1 when no files match', () => {
     const pattern = path.join(tmpDir, 'definitely-not-here-*.mp3');
     const result = runCli([pattern]);
     expect(result.status).toBe(1);
     const out = result.stdout + result.stderr;
-    expect(out).toContain('TRANSCRIPTION CLI (AssemblyAI)');
+    expect(out).toContain('TRANSCRIPTION CLI (Vercel AI Gateway)');
     expect(out).toContain('No matching files found');
   });
 
@@ -130,9 +131,39 @@ describe('CLI argument handling', () => {
     const inputPath = path.join(tmpDir, 'needs-gateway-key.mp3');
     fs.writeFileSync(inputPath, 'not real audio');
 
-    const result = runCli(['--provider', 'gateway', '--speakers', inputPath]);
+    const result = runCli(['--speakers', inputPath]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Missing Vercel AI Gateway API key');
     expect(fs.existsSync(path.join(tmpDir, 'needs-gateway-key.txt'))).toBe(false);
+  });
+
+  test('requests MAI-Transcribe-2.5 and writes speaker labels with the default provider', () => {
+    const inputPath = path.join(tmpDir, 'default-transcription.mp3');
+    const preload = path.join(tmpDir, 'mock-gateway.js');
+    fs.writeFileSync(inputPath, 'test audio');
+    fs.writeFileSync(preload, `
+      globalThis.fetch = async (url, request) => {
+        if (url !== 'https://ai-gateway.vercel.sh/v4/ai/transcription-model' ||
+            request.headers['ai-model-id'] !== 'microsoft/mai-transcribe-2.5') {
+          throw new Error('Unexpected default transcription endpoint or model');
+        }
+        return Response.json({
+          text: 'Test transcript',
+          durationInSeconds: 2,
+          providerMetadata: {
+            azure: { phrases: [{ speaker: 1, text: 'Test transcript' }] },
+          },
+        });
+      };
+    `);
+
+    const result = runCli(['--speakers', inputPath], {
+      preload,
+      env: { AI_GATEWAY_API_KEY: 'test-gateway-key' },
+    });
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(path.join(tmpDir, 'default-transcription.txt'), 'utf8'))
+      .toBe('Speaker 1: Test transcript');
   });
 });
