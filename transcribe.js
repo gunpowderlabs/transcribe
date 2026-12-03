@@ -453,7 +453,7 @@ const processFiles = async () => {
     logger.error(err.message);
     console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
     console.log(chalk.yellow('Options:'));
-    console.log(chalk.yellow(`  --provider <gateway|assembly|deepgram>    Default: ${DEFAULT_PROVIDER}`));
+    console.log(chalk.yellow('  --provider gateway    Use MAI-Transcribe-2.5 (default)'));
     console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
     console.log(chalk.yellow('  --raw-json    Save the Gateway response with word timestamps'));
     console.log(chalk.yellow('  --keyterm     Bias Gateway transcription toward a word or phrase (repeatable)'));
@@ -500,7 +500,7 @@ const processFiles = async () => {
     logger.error("Please provide at least one file path or pattern as an argument");
     console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
     console.log(chalk.yellow('Options:'));
-    console.log(chalk.yellow(`  --provider <gateway|assembly|deepgram>    Default: ${DEFAULT_PROVIDER}`));
+    console.log(chalk.yellow('  --provider gateway    Use MAI-Transcribe-2.5 (default)'));
     console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
     console.log(chalk.yellow('  --raw-json    Save the Gateway response with word timestamps'));
     console.log(chalk.yellow('  --keyterm     Bias Gateway transcription toward a word or phrase (repeatable)'));

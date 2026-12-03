@@ -46,12 +46,18 @@ const PROVIDER_ALIASES = {
   aai: 'assembly',
 };
 
+const ENABLED_PROVIDERS = new Set(['gateway']);
+
 export function normalizeProvider(provider) {
   const normalized = String(provider || DEFAULT_PROVIDER).trim().toLowerCase();
-  const providerName = PROVIDER_ALIASES[normalized];
 
-  if (!providerName) {
-    throw new Error(`Unsupported provider "${provider}". Use "gateway", "assembly", or "deepgram".`);
+  if (!Object.hasOwn(PROVIDER_ALIASES, normalized)) {
+    throw new Error(`Unsupported provider "${provider}". Use "gateway" for MAI-Transcribe-2.5.`);
+  }
+
+  const providerName = PROVIDER_ALIASES[normalized];
+  if (!ENABLED_PROVIDERS.has(providerName)) {
+    throw new Error(`Provider "${provider}" is disabled. Use "gateway" for MAI-Transcribe-2.5.`);
   }
 
   return providerName;
@@ -83,14 +89,14 @@ export function parseArgs(args) {
     } else if (arg === '--provider') {
       const provider = args[index + 1];
       if (!provider || provider.startsWith('--')) {
-        throw new Error('--provider requires a value: "gateway", "assembly", or "deepgram".');
+        throw new Error('--provider requires a value: "gateway".');
       }
       options.provider = normalizeProvider(provider);
       index++;
     } else if (arg.startsWith('--provider=')) {
       const provider = arg.slice('--provider='.length);
       if (!provider) {
-        throw new Error('--provider requires a value: "gateway", "assembly", or "deepgram".');
+        throw new Error('--provider requires a value: "gateway".');
       }
       options.provider = normalizeProvider(provider);
     } else {

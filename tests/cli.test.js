@@ -75,48 +75,32 @@ describe('CLI argument handling', () => {
     expect(out).toContain('No matching files found');
   });
 
-  test('accepts an explicit Deepgram override before validating matched files', () => {
-    const pattern = path.join(tmpDir, 'definitely-not-here-deepgram-*.mp3');
-    const result = runCli(['--provider', 'deepgram', pattern]);
+  test('rejects Deepgram before checking for matching files', () => {
+    const result = runCli(['--provider', 'deepgram', 'missing.mp3']);
     expect(result.status).toBe(1);
-    const out = result.stdout + result.stderr;
-    expect(out).toContain('TRANSCRIPTION CLI (Deepgram)');
-    expect(out).toContain('No matching files found');
+    expect(result.stderr).toContain('Provider "deepgram" is disabled');
   });
 
-  test('does not require an assembly key when no files match', () => {
-    const pattern = path.join(tmpDir, 'definitely-not-here-no-key-*.mp3');
-    const result = runCli(['--provider', 'assembly', pattern], {
-      env: {
-        ASSEMBLYAI_API_KEY: '',
-        ASSEMBLY_AI_KEY: '',
-        ASSEMBLYAI_TOKEN: '',
-      },
+  test('rejects an AssemblyAI alias in --provider=value', () => {
+    const result = runCli(['--provider=assemblyai', 'missing.mp3']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Provider "assemblyai" is disabled');
+  });
+
+  test('rejects disabled providers set through the environment', () => {
+    const result = runCli(['missing.mp3'], { env: { TRANSCRIBE_PROVIDER: 'assembly' } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Provider "assembly" is disabled');
+  });
+
+  test('accepts an explicit Gateway flag over an old provider setting', () => {
+    const pattern = path.join(tmpDir, 'definitely-not-here-override-*.mp3');
+    const result = runCli(['--provider', 'gateway', pattern], {
+      env: { TRANSCRIBE_PROVIDER: 'deepgram' },
     });
     expect(result.status).toBe(1);
-    const out = result.stdout + result.stderr;
-    expect(out).toContain('No matching files found');
-    expect(out).not.toContain('Missing AssemblyAI API key');
-  });
-
-  test('requires an assembly key when a file needs transcription', () => {
-    const inputPath = path.join(tmpDir, 'needs-assembly-key.mp3');
-    fs.writeFileSync(inputPath, 'not real audio');
-
-    try {
-      const result = runCli(['--provider', 'assembly', inputPath], {
-        env: {
-          ASSEMBLYAI_API_KEY: '',
-          ASSEMBLY_AI_KEY: '',
-          ASSEMBLYAI_TOKEN: '',
-        },
-      });
-      expect(result.status).toBe(1);
-      const out = result.stdout + result.stderr;
-      expect(out).toContain('Missing AssemblyAI API key');
-    } finally {
-      fs.rmSync(inputPath, { force: true });
-    }
+    expect(result.stdout).toContain('TRANSCRIPTION CLI (Vercel AI Gateway)');
+    expect(result.stderr).toContain('No matching files found');
   });
 
   test('exits with code 1 for an unsupported provider', () => {
@@ -124,7 +108,7 @@ describe('CLI argument handling', () => {
     expect(result.status).toBe(1);
     const out = result.stdout + result.stderr;
     expect(out).toContain('Unsupported provider');
-    expect(out).toContain('--provider <gateway|assembly|deepgram>');
+    expect(out).toContain('--provider gateway');
   });
 
   test('requires Gateway credentials before processing a new recording', () => {

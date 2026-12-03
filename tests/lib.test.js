@@ -88,17 +88,15 @@ describe('parseArgs', () => {
   });
 
   test('--provider sets the transcription provider', () => {
-    expect(parseArgs(['--provider', 'assembly', 'meeting.mp3'])).toEqual({
+    expect(parseArgs(['--provider', 'gateway', 'meeting.mp3'])).toEqual({
       ...DEFAULT_PARSED_ARGS,
-      provider: 'assembly',
       filePatterns: ['meeting.mp3'],
     });
   });
 
   test('--provider=value sets the transcription provider', () => {
-    expect(parseArgs(['--provider=assemblyai', 'meeting.mp3'])).toEqual({
+    expect(parseArgs(['--provider=GATEWAY', 'meeting.mp3'])).toEqual({
       ...DEFAULT_PARSED_ARGS,
-      provider: 'assembly',
       filePatterns: ['meeting.mp3'],
     });
   });
@@ -134,12 +132,8 @@ describe('parseArgs', () => {
 });
 
 describe('normalizeProvider', () => {
-  test('normalizes supported provider aliases', () => {
-    expect(normalizeProvider('deepgram')).toBe('deepgram');
-    expect(normalizeProvider('dg')).toBe('deepgram');
-    expect(normalizeProvider('assembly')).toBe('assembly');
-    expect(normalizeProvider('assemblyai')).toBe('assembly');
-    expect(normalizeProvider('aai')).toBe('assembly');
+  test.each(['deepgram', 'dg', 'assembly', 'assemblyai', 'aai'])('rejects disabled provider %s', (provider) => {
+    expect(() => normalizeProvider(provider)).toThrow(`Provider "${provider}" is disabled`);
   });
 
   test('defaults to the default provider when omitted', () => {
