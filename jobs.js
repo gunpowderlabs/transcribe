@@ -150,6 +150,37 @@ function publish(file, contents, replace = false) {
   }
 }
 
+/**
+ * Check every pending destination before the batch starts. Only real runs
+ * can test the filesystem's support for publishing by hard link or rename.
+ */
+export function prepareOutputs(jobs, { dryRun, force }) {
+  const dirs = new Set(jobs.filter(job => job.action !== 'skip').map(job => path.dirname(job.text)));
+  for (const dir of dirs) {
+    try {
+      if (dryRun) {
+        let parent = dir;
+        while (parent !== path.dirname(parent) && !fs.lstatSync(parent, { throwIfNoEntry: false })) {
+          parent = path.dirname(parent);
+        }
+        if (!fs.statSync(parent).isDirectory()) {
+          throw failure('invalid_output_directory', `Not a directory: ${parent}`, { remote: 'none' });
+        }
+        fs.accessSync(parent, fs.constants.W_OK | fs.constants.X_OK);
+      } else {
+        fs.mkdirSync(dir, { recursive: true });
+        const probe = path.join(dir, `.transcribe-${randomUUID()}`);
+        publish(probe, 'x', force);
+        fs.unlinkSync(probe);
+      }
+    } catch (error) {
+      if (error.reason) throw error;
+      throw failure('invalid_output_directory',
+        `Cannot write transcripts in ${dir} (${error.code}). Choose a writable --output-dir.`, { remote: 'none' });
+    }
+  }
+}
+
 function checkpointFor(job, options) {
   if (!options.rawJson || options.force || job.action !== 'transcribe') return null;
   const key = createHash('sha256').update(JSON.stringify([
@@ -204,7 +235,7 @@ export function previewJob(job, options) {
 }
 
 export async function runJob(job, options, secret) {
-  const { input, text, raw, action, outputs } = job;
+  const { input, raw, action, outputs } = job;
   const files = outputs.map(output => output.file);
   const row = { input, action, files, cost: 0, duration: 0, warnings: [] };
   if (action === 'skip') {
@@ -212,7 +243,6 @@ export async function runJob(job, options, secret) {
     return row;
   }
 
-  fs.mkdirSync(path.dirname(text), { recursive: true });
   const local = action === 'render';
   const result = job.local ?? await transcribeWithGateway(input, options, secret, job.audio);
   options.progress?.(`Saving exports for ${input}`);

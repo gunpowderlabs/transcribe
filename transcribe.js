@@ -12,7 +12,7 @@ import { doctor } from './doctor.js';
 import { authCommand } from './auth.js';
 import { credential } from './profiles.js';
 import { diagnosticCommand, loadCliEnv, outputMode, parseArgs } from './lib.js';
-import { planJobs, previewJob, runJob } from './jobs.js';
+import { planJobs, prepareOutputs, previewJob, runJob } from './jobs.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const controller = new AbortController();
@@ -143,6 +143,12 @@ async function main(args) {
 async function execute(options, spinner, keySource) {
   const jobs = await planJobs(options);
   signal.throwIfAborted();
+  let secret;
+  if (!options.dryRun && jobs.some(job => job.audio?.parts.some(part => !part.saved))) {
+    ({ secret } = await credential(keySource, options.profile));
+    if (!secret?.trim()) throw failure('missing_credentials', 'Missing Vercel AI Gateway API key. Run transcribe auth login or set AI_GATEWAY_API_KEY.');
+  }
+  prepareOutputs(jobs, options);
   if (options.dryRun) {
     const rows = [];
     for (const job of jobs) {
@@ -154,12 +160,6 @@ async function execute(options, spinner, keySource) {
     report(rows, null, 0, options);
     return;
   }
-  let secret;
-  if (jobs.some(job => job.audio?.parts.some(part => !part.saved))) {
-    ({ secret } = await credential(keySource, options.profile));
-    if (!secret?.trim()) throw failure('missing_credentials', 'Missing Vercel AI Gateway API key. Run transcribe auth login or set AI_GATEWAY_API_KEY.');
-  }
-
   const start = Date.now();
   const dir = process.env.TRANSCRIBE_LOG_DIR || path.join(root, 'logs');
   let logFile = path.resolve(dir, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.log`);

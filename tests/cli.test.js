@@ -709,6 +709,58 @@ test('invalid media anywhere in the batch stops both preview and paid work', () 
   }
 });
 
+test.skipIf(process.getuid?.() === 0 || process.platform === 'win32')('a read-only destination blocks the batch unless its job is skipped', () => {
+  const first = recording('before-blocked.mp3');
+  const dir = path.join(tmpDir, 'read-only');
+  fs.mkdirSync(dir);
+  const last = recording('read-only/last.mp3');
+  const saved = recording('read-only/saved.mp3');
+  fs.writeFileSync(path.join(dir, 'saved.txt'), 'Saved');
+  const preload = path.join(tmpDir, 'no-upload.js');
+  fs.writeFileSync(preload, 'globalThis.fetch = () => process.exit(87);');
+  fs.chmodSync(dir, 0o555);
+  try {
+    for (const flags of [['--dry-run'], []]) {
+      for (const args of [[first, last], ['--output-dir', path.join(dir, 'nested', 'out'), first]]) {
+        const run = runCli(['--json', ...flags, ...args], { preload, env: { AI_GATEWAY_API_KEY: 'mock' } });
+        expect(run.status).toBe(1);
+        expect(JSON.parse(run.stderr)).toMatchObject({
+          reason: 'invalid_output_directory', status: 'action_required', results: [],
+        });
+      }
+      const skip = runCli(['--json', ...flags, saved], { preload });
+      expect(JSON.parse(skip.stdout).results[0].action).toBe('skip');
+    }
+    expect(fs.existsSync(path.join(tmpDir, 'before-blocked.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'nested'))).toBe(false);
+  } finally {
+    fs.chmodSync(dir, 0o755);
+  }
+});
+
+test('a local export on a volume without hard links blocks earlier uploads', () => {
+  const first = recording('before-local.mp3');
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmpDir, 'no-links-')));
+  const raw = path.join(dir, 'local.transcript.raw.json');
+  fs.writeFileSync(raw, JSON.stringify(sample));
+  const preload = path.join(tmpDir, 'no-links.js');
+  fs.writeFileSync(preload, `
+    import fs from 'node:fs';
+    const link = fs.linkSync;
+    fs.linkSync = (from, to) => {
+      if (to.startsWith(${JSON.stringify(dir + path.sep)})) throw Object.assign(new Error(), { code: 'ENOTSUP' });
+      link(from, to);
+    };
+    globalThis.fetch = () => process.exit(87);
+  `);
+  const run = runCli(['--json', first, raw], { preload, env: { AI_GATEWAY_API_KEY: 'mock' } });
+  expect(run.status).toBe(1);
+  expect(JSON.parse(run.stderr)).toMatchObject({ reason: 'invalid_output_directory', results: [] });
+  expect(fs.readdirSync(dir)).toEqual([path.basename(raw)]);
+  expect(runCli(['--force', raw], { preload }).status).toBe(0);
+  expect(fs.readFileSync(path.join(dir, 'local.txt'), 'utf8')).toBe('Ready?');
+});
+
 test('a saved part without speaker data blocks the next paid part', () => {
   const input = path.join(tmpDir, 'resume-labels.wav');
   expect(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '4', input]).status).toBe(0);
