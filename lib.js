@@ -109,6 +109,17 @@ export function deriveOutputPath(inputFilePath) {
   return `${inputFilePath.replace(/\.[^/.]+$/, '')}.txt`;
 }
 
+export function logDirectory() {
+  if (process.env.TRANSCRIBE_LOG_DIR) return path.resolve(process.env.TRANSCRIBE_LOG_DIR);
+  const home = os.homedir();
+  if (process.platform === 'darwin') return path.join(home, 'Library', 'Logs', 'transcribe');
+  if (process.platform === 'win32') {
+    return path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'transcribe', 'logs');
+  }
+  const state = process.env.XDG_STATE_HOME;
+  return path.join(state && path.isAbsolute(state) ? state : path.join(home, '.local', 'state'), 'transcribe', 'logs');
+}
+
 export function loadCliEnv(
   cliDirectory,
   { homeEnvPath = path.join(os.homedir(), '.env.local') } = {}

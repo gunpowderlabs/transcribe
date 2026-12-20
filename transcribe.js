@@ -11,7 +11,7 @@ import { authHelp, commands, help } from './help.js';
 import { doctor } from './doctor.js';
 import { authCommand } from './auth.js';
 import { credential } from './profiles.js';
-import { diagnosticCommand, loadCliEnv, outputMode, parseArgs } from './lib.js';
+import { diagnosticCommand, loadCliEnv, logDirectory, outputMode, parseArgs } from './lib.js';
 import { planJobs, prepareOutputs, previewJob, runJob } from './jobs.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -109,7 +109,7 @@ async function main(args) {
   }
   if (diagnostic?.command === 'doctor') {
     const selected = await credential(keySource, diagnostic.name);
-    const report = await doctor(root, selected, signal);
+    const report = await doctor(logDirectory(), selected, signal);
     const print = report.ok ? console.log : receipt;
     if (mode.json) print(JSON.stringify(report));
     else for (const check of report.checks) print(`${check.status.toUpperCase()}  ${check.name} · ${check.message}`);
@@ -161,7 +161,7 @@ async function execute(options, spinner, keySource) {
     return;
   }
   const start = Date.now();
-  const dir = process.env.TRANSCRIBE_LOG_DIR || path.join(root, 'logs');
+  const dir = logDirectory();
   let logFile = path.resolve(dir, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.log`);
   const rows = [];
   for (const job of jobs) {
@@ -184,7 +184,7 @@ async function execute(options, spinner, keySource) {
     if (process.env.DEBUG_LOGS !== 'true') delete row.debug;
     if (logFile) {
       try {
-        fs.mkdirSync(dir, { recursive: true });
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
         fs.appendFileSync(logFile, JSON.stringify({ time: new Date(), ...row }) + '\n', { mode: 0o600 });
       } catch (error) {
         logFile = null;

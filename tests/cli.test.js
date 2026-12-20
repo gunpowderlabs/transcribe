@@ -507,6 +507,27 @@ test('resumes a failed split without resending or rebilling the completed part',
   expect(fs.readdirSync(dir).some(f => f.endsWith('.partial.json'))).toBe(false);
 });
 
+test('the default log directory belongs to the user and doctor checks the same location', () => {
+  const home = fs.mkdtempSync(path.join(tmpDir, 'home-'));
+  const env = {
+    HOME: home, USERPROFILE: home, LOCALAPPDATA: home, XDG_STATE_HOME: home,
+    TRANSCRIBE_LOG_DIR: '', AI_GATEWAY_API_KEY: 'mock',
+  };
+  const dir = process.platform === 'darwin' ? path.join(home, 'Library', 'Logs', 'transcribe')
+    : path.join(home, 'transcribe', 'logs');
+  const raw = path.join(tmpDir, 'user-log.transcript.raw.json');
+  fs.writeFileSync(raw, JSON.stringify(sample));
+  const run = runCli(['--json', raw], { env });
+  expect(run.status).toBe(0);
+  const { logFile } = JSON.parse(run.stdout);
+  expect(path.dirname(logFile)).toBe(dir);
+  expect(JSON.parse(fs.readFileSync(logFile, 'utf8')).action).toBe('render');
+  fs.rmSync(dir, { recursive: true });
+  fs.writeFileSync(dir, 'blocked');
+  const check = JSON.parse(runCli(['doctor', '--json'], { env }).stdout);
+  expect(check.checks.find(item => item.name === 'logs').status).toBe('warn');
+});
+
 test('diagnostic log failures preserve successful uploads and files', () => {
   const logDir = recording('blocked.log');
   const mock = gateway();

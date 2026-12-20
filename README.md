@@ -150,7 +150,7 @@ The CLI checks for output collisions before uploading. Rename ambiguous recordin
 - By default, each new transcription writes `<basename>.txt` and the full Gateway response with word timestamps in `<basename>.transcript.raw.json` beside the input.
 - `--no-raw-json` requests segment timing and skips the JSON write. Existing JSON files are left alone. `--raw-json` still works. If both flags appear, the last one wins.
 - The CLI preserves existing exports. It checks for text, requested speaker labels, and timed caption cues before skipping. If a check fails, inspect the file and export to a separate directory.
-- Log files are stored in the `logs/` directory with timestamps. Set `TRANSCRIBE_LOG_DIR` to override the directory (relative paths resolve from the working directory); missing directories are created automatically.
+- Transcribe stores diagnostic logs in your user account. On macOS it uses `~/Library/Logs/transcribe`, on Windows `%LOCALAPPDATA%\transcribe\logs`, and on Linux `$XDG_STATE_HOME/transcribe/logs` or `~/.local/state/transcribe/logs`. Set `TRANSCRIBE_LOG_DIR` to override the directory. Relative paths start in the working directory.
 - Diagnostic failures produce warnings. Completed outputs and their costs remain in the report.
 
 ## Pricing

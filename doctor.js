@@ -40,7 +40,7 @@ function checkLogs(dir) {
   return { name: 'logs', status: 'warn', message: 'Set TRANSCRIBE_LOG_DIR to a writable directory.' };
 }
 
-export async function doctor(root, { keySource, secret, profile }, signal) {
+export async function doctor(logDir, { keySource, secret, profile }, signal) {
   const checks = await Promise.all(['node', 'ffmpeg', 'ffprobe'].map(name => checkTool(name, signal)));
   const provider = (process.env.TRANSCRIBE_PROVIDER || DEFAULT_PROVIDER).trim().toLowerCase();
   checks.push(provider === DEFAULT_PROVIDER
@@ -49,7 +49,7 @@ export async function doctor(root, { keySource, secret, profile }, signal) {
   checks.push(secret?.trim()
     ? { name: 'credentials', status: 'pass', message: `Gateway key present in ${profile ? 'profile ' + profile : keySource}. Verify with transcribe auth status${profile ? ' --profile ' + profile : ''}.` }
     : { name: 'credentials', status: 'fail', message: 'Run transcribe auth login or set AI_GATEWAY_API_KEY for uploads.' });
-  checks.push(checkLogs(process.env.TRANSCRIBE_LOG_DIR || path.join(root, 'logs')));
+  checks.push(checkLogs(logDir));
   const ok = checks.every(check => check.status !== 'fail');
   return { ok, status: ok ? 'ok' : 'action_required', keySource, profile, checks };
 }
