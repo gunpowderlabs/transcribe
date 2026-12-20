@@ -31,6 +31,29 @@ function showRecovery(detail) {
   for (const item of detail.next) console.error(item.command);
 }
 
+function price(cost) {
+  if (cost == null) return 'unknown';
+  return cost > 0 && cost < 0.0001 ? '<$0.0001' : `$${cost.toFixed(4)}`;
+}
+
+function showPlan(rows, totalCost) {
+  for (const row of rows) {
+    let label = row.action === 'skip' ? 'Skip' : 'Render locally';
+    if (row.action === 'transcribe') {
+      label = row.resumedParts ? `Resume (${row.resumedParts} saved)` : 'Upload';
+      label += ` · ${row.uploadSeconds}s remaining · ${price(row.cost)} · ${row.model}`;
+    }
+    console.log(`${label}\n  Input    ${row.input}`);
+    for (const change of row.changes) {
+      if (change.file !== row.input) console.log(`  ${change.action.padEnd(8)} ${change.file}`);
+    }
+    for (const warning of row.warnings) console.error(`Warning: ${warning}`);
+  }
+  const uploads = rows.filter(row => row.uploadSeconds > 0).length;
+  console.log(`\n${rows.length} ${rows.length === 1 ? 'file' : 'files'} · ${uploads} to upload · ${price(totalCost)} estimated`);
+  console.log('No files written. No audio uploaded.');
+}
+
 function report(rows, logFile, seconds, options) {
   const failed = rows.find(row => row.problem);
   const partial = failed && rows.some(row => !row.problem || row.files.length);
@@ -45,9 +68,9 @@ function report(rows, logFile, seconds, options) {
     }));
     return;
   }
+  if (options.dryRun && !legacy) return showPlan(rows, totalCost);
   const result = options.dryRun ? console.log : receipt;
   const table = new Table({ head: ['File', 'Status', 'Minutes', 'Cost', 'Model'] });
-  const price = cost => cost == null ? 'unknown' : cost > 0 && cost < 0.0001 ? '<$0.0001' : '$' + cost.toFixed(4);
   let duration = 0;
   for (const row of rows) {
     duration += row.duration;
@@ -103,7 +126,7 @@ async function execute(options, spinner) {
   if (options.dryRun) {
     const rows = [];
     for (const job of jobs) {
-      const row = await previewJob(job, options);
+      const row = previewJob(job, options);
       signal.throwIfAborted();
       rows.push(row);
     }

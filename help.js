@@ -50,6 +50,7 @@ export const help = {
     results: { items: {
       input: 'path', action: ['transcribe', 'render', 'skip', 'failed'], files: 'path[]',
       duration: 'seconds', cost: 'USD or null', warnings: 'string[]', model: 'string?',
+      changes: { optional: true, items: { file: 'path', action: ['create', 'replace', 'keep', 'read'] } },
       resumedParts: 'integer?', uploadSeconds: 'seconds?', error: 'string?', problem: 'errorSchema?',
     } },
   },

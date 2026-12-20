@@ -178,16 +178,21 @@ function renderPending(job, result, options) {
     .map(({ format, file }) => ({ file, contents: render(format, result, options.speakers) }));
 }
 
-export async function previewJob(job, options) {
+export function previewJob(job, options) {
   const { input, outputs, raw, action, local } = job;
   const files = outputs.map(output => output.file);
-  const plan = { input, action, files, duration: local?.duration ?? 0, cost: 0, warnings: local?.warnings ?? [] };
-  if (action !== 'transcribe') {
-    if (fs.existsSync(raw)) files.push(raw);
+  const upload = action === 'transcribe';
+  if (upload ? options.rawJson : fs.existsSync(raw)) files.push(raw);
+  const changes = files.map(file => {
+    if (file === raw && !upload) return { file, action: local ? 'read' : 'keep' };
+    if (!fs.existsSync(file)) return { file, action: 'create' };
+    return { file, action: options.force ? 'replace' : 'keep' };
+  });
+  const plan = { input, action, files, changes, duration: local?.duration ?? 0, cost: 0, warnings: local?.warnings ?? [] };
+  if (!upload) {
     if (local) plan.model = local.costInfo.model;
     return plan;
   }
-  if (options.rawJson) files.push(raw);
   const { duration, parts } = job.audio;
   const remaining = parts.filter(part => !part.saved);
   const uploadSeconds = remaining.reduce((total, part) => total + part.length, 0) / 1000;

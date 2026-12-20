@@ -727,3 +727,17 @@ test('a saved part without speaker data blocks the next paid part', () => {
     expect(JSON.parse(retry.stderr).reason).toBe('missing_speaker_labels');
   }
 });
+
+test('human previews distinguish unmeasured skips and list paths without duplicate receipts', () => {
+  const input = recording('clean-preview.mp3');
+  fs.writeFileSync(path.join(tmpDir, 'clean-preview.txt'), 'Saved.');
+  const run = runCli(['--dry-run', input]);
+  expect(run.status).toBe(0);
+  expect(run.stdout).toContain('Skip');
+  expect(run.stdout).toContain('No files written');
+  expect(run.stdout).not.toContain('0.00 minutes');
+  expect(run.stdout.match(/clean-preview\.mp3/g)).toHaveLength(1);
+  expect(run.stdout).toContain('clean-preview.txt');
+  const plan = JSON.parse(runCli(['--dry-run', '--json', '--force', input]).stdout);
+  expect(plan.results[0].changes.map(change => change.action)).toEqual(['replace', 'create']);
+});
