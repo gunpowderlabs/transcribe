@@ -130,9 +130,31 @@ test('logout removes only the confirmed profile, never the remote key or the she
 });
 
 test('profile management needs a terminal and rejects unsupported flags', () => {
-  for (const command of ['login', 'switch', 'logout']) {
+  for (const command of ['login', 'switch', 'logout', 'revoke']) {
     expect(cli(['auth', command], { headless: true }).reason).toBe('interactive_required');
     expect(cli(['auth', command, '--force']).reason).toBe('invalid_option');
     expect(cli(['auth', command, '--help']).path).toBe('transcribe auth ' + command);
   }
+});
+
+test('revocation rejects imported keys and cannot target an environment key', () => {
+  manual('mine');
+  expect(cli(['auth', 'revoke', '--profile', 'mine'], { envKey: 'external' }).reason).toBe('unmanaged_key');
+  expect(fs.existsSync(path.join(home, 'revoked'))).toBe(false);
+});
+
+test('revocation requires matching identity, team, typed confirmation and a positive Vercel receipt', () => {
+  const expected = 'do-not-print';
+  const args = ['auth', 'revoke', '--profile', 'work'];
+  cli(create, { answers: ['create', team, 5, true], expected });
+  expect(cli(args, { user: 'other' }).reason).toBe('account_mismatch');
+  expect(cli(args, { team: 'team_2' }).reason).toBe('account_mismatch');
+  expect(cli(args, { answers: ['wrong'] }).reason).toBe('canceled');
+  expect(cli([...args, '--yes']).reason).toBe('invalid_option');
+  expect(fs.existsSync(path.join(home, 'revoked'))).toBe(false);
+  expect(cli(args, { answers: ['work'], failedRevoke: true }).reason).toBe('unknown_outcome');
+  expect(cli(['auth', 'status'], { expected }).profile).toBe('work');
+  expect(cli(args, { answers: ['work'], envKey: 'external' })).toMatchObject({ removed: true, revoked: true });
+  expect(JSON.parse(fs.readFileSync(path.join(home, 'revoked'), 'utf8'))).toEqual({ teamId: team.id, id: 'key_1' });
+  expect(cli(['auth', 'status', '--profile', 'work']).reason).toBe('profile_not_found');
 });

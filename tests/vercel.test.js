@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createGatewayKey, vercelAccount } from '../vercel.js';
+import { createGatewayKey, revokeGatewayKey, vercelAccount } from '../vercel.js';
 
 let home;
 const env = { ...process.env };
@@ -35,7 +35,7 @@ function mock(...responses) {
     const { VERCEL_TOKEN, AI_GATEWAY_API_KEY, VERCEL_ORG_ID } = process.env;
     appendFileSync(path, JSON.stringify({ argv, input, VERCEL_TOKEN, AI_GATEWAY_API_KEY, VERCEL_ORG_ID }) + '\\n');
     const [status, data, stderr] = ${JSON.stringify(responses)}[index] ?? [3];
-    if (status === 'hold') setInterval(() => {}, 500);
+    if (status === 'hold') await Bun.sleep(30000);
     if (data) console.log(typeof data === 'string' ? data : JSON.stringify(data));
     if (stderr) console.error(stderr);
     process.exitCode = status;
@@ -106,6 +106,7 @@ test('ambiguous creation results never leak output or trigger a retry', async ()
 });
 
 test('rejects credentials, option-like IDs, missing budgets and canceled requests before launching', async () => {
+  await expect(revokeGatewayKey({ teamId: key.teamId, id: 'vck_fake' })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey({ ...key, teamId: 'vck_fake' })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey({ ...key, teamId: '--help' })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey({ ...key, amount: undefined })).rejects.toMatchObject({ reason: 'invalid_request' });
@@ -115,9 +116,20 @@ test('rejects credentials, option-like IDs, missing budgets and canceled request
 test('an interrupted key change reports an unknown outcome without retrying', async () => {
   const calls = mock(['hold']);
   const control = new AbortController();
-  const pending = createGatewayKey(key, control.signal);
+  const pending = createGatewayKey(key, control.signal).catch(error => error);
   for (let i = 0; i < 100 && !await Bun.file(join(home, 'calls')).exists(); i++) await Bun.sleep(10);
   control.abort(Object.assign(new Error('Stopped'), { reason: 'canceled', remote: 'none' }));
-  await expect(pending).rejects.toMatchObject({ reason: 'canceled', remote: 'unknown' });
+  expect(await pending).toMatchObject({ reason: 'canceled', remote: 'unknown' });
   expect(calls()).toHaveLength(1);
+});
+
+test('revokes only the confirmed key and checks the ID in the receipt', async () => {
+  const calls = mock([0, { id: 'key_1', removed: true }], [0, { id: 'other', removed: true }]);
+  const target = { teamId: key.teamId, id: 'key_1' };
+  await revokeGatewayKey(target);
+  expect(calls()).toEqual([{ argv: [
+    'ai-gateway', 'api-keys', 'revoke', target.id, '--scope', target.teamId, '--confirm-name', target.id, '--json', ...flags,
+  ] }]);
+  await expect(revokeGatewayKey(target)).rejects.toMatchObject({ reason: 'unknown_outcome' });
+  expect(calls()).toHaveLength(2);
 });

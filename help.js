@@ -30,6 +30,11 @@ export const commands = {
     summary: 'Forget a profile on this device. Its remote key stays valid.',
     usage: 'Usage: transcribe auth logout [--profile name] [--json] [--help]\nConfirm removal of the local credential. This leaves the Vercel CLI signed in.',
   },
+  'auth revoke': {
+    path: 'transcribe auth revoke',
+    summary: 'Revoke a dedicated Vercel key after confirmation.',
+    usage: 'Usage: transcribe auth revoke [--profile name] [--json] [--help]\nOnly keys created by transcribe qualify. This also removes the selected local profile.',
+  },
   doctor: {
     path: 'transcribe doctor',
     summary: 'Check the local installation and key presence offline.',

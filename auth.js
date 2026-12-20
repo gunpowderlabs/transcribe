@@ -1,7 +1,7 @@
 import { failure } from './errors.js';
 import { verifyGatewayKey } from './gateway.js';
 import { activate, credential, forget, getProfile, prepareProfile, profileNames, saveProfile, validName } from './profiles.js';
-import { createGatewayKey, vercelAccount } from './vercel.js';
+import { createGatewayKey, revokeGatewayKey, vercelAccount } from './vercel.js';
 
 function result({ keySource, profile, managed }) {
   const data = { ok: true, status: 'ok', authenticated: true, keySource, profile };
@@ -99,6 +99,30 @@ function selectProfile(profile, managed, keySource) {
   return report;
 }
 
+async function revoke(profile, prompts, context) {
+  const { managed } = await credential(null, profile.name);
+  if (!managed) throw failure('unmanaged_key', 'Only keys created by transcribe can be revoked here. Use auth logout for local removal.');
+  const { username, teams } = await vercelAccount(context.signal);
+  const team = teams.find(item => item.id === managed.teamId);
+  if (!team || username !== managed.account) {
+    throw failure('account_mismatch', `Sign in with vercel login as ${managed.account} with access to ${managed.team}.`);
+  }
+  const answer = await prompts.input({
+    message: `Permanently revoke ${managed.id} on ${team.slug} for all clients? Type ${profile.name} to confirm`,
+  }, context);
+  if (answer !== profile.name) throw failure('canceled', 'Key and profile kept.');
+  await revokeGatewayKey(managed, context.signal);
+  try {
+    await forget(profile);
+  } catch {
+    throw failure('logout_failed', `Remote key revoked. Run transcribe auth logout --profile ${profile.name} to finish local cleanup.`);
+  }
+  return {
+    data: { ok: true, status: 'ok', profile: profile.name, removed: true, revoked: true },
+    message: `Revoked ${managed.id} on ${team.slug} and removed the local profile ${profile.name}.`,
+  };
+}
+
 async function manage(command, name, keySource, prompts, context) {
   if (!name) {
     const names = profileNames();
@@ -110,13 +134,14 @@ async function manage(command, name, keySource, prompts, context) {
     }, context);
   }
   const profile = getProfile(name);
+  if (command === 'auth revoke') return revoke(profile, prompts, context);
   if (command === 'auth switch') {
     const selected = await credential(keySource, name);
     await verifyGatewayKey(selected.secret, context.signal);
     return selectProfile(profile, selected.managed, keySource);
   }
   if (!await prompts.confirm({
-    message: `Remove ${name} from this device? Its remote key will remain valid.`, default: false,
+    message: `Remove ${name} from this device? Its remote key will remain valid. Use auth revoke first to disable a dedicated key.`, default: false,
   }, context)) throw failure('canceled', 'Profile kept.');
   await forget(profile);
   return {

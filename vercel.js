@@ -119,3 +119,12 @@ export async function createGatewayKey({ teamId, name, amount }, signal) {
   }
   return { id: apiKey.id, secret: apiKeyString };
 }
+
+/** Revoke the exact key the caller confirmed in the selected team. */
+export async function revokeGatewayKey({ teamId, id }, signal) {
+  if (!identifier(teamId) || !identifier(id)) throw failure('invalid_request', 'Invalid Vercel team or Gateway key ID.');
+  const result = await machine([
+    'ai-gateway', 'api-keys', 'revoke', id, '--scope', teamId, '--confirm-name', id, '--json',
+  ], signal);
+  if (result.id !== id || result.removed !== true) throw uncertain();
+}

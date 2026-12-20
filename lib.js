@@ -83,9 +83,9 @@ export function diagnosticCommand(args) {
   const first = tokens.find(token => token.kind !== 'option');
   if (first?.kind !== 'positional' || !['doctor', 'auth'].includes(first.value)) return null;
   const command = positionals.join(' ');
-  if (!['doctor', 'auth', 'auth status', 'auth login', 'auth switch', 'auth logout'].includes(command) ||
+  if (!['doctor', 'auth', 'auth status', 'auth login', 'auth switch', 'auth logout', 'auth revoke'].includes(command) ||
       (command === 'auth' && !outputMode(args).help)) {
-    throw usageError('Usage: transcribe auth <login|status|switch|logout> [--profile name] [--json]');
+    throw usageError('Usage: transcribe auth <login|status|switch|logout|revoke> [--profile name] [--json]');
   }
   let name;
   for (const token of tokens) {

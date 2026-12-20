@@ -37,7 +37,11 @@ globalThis.fetch = async (url, request) => {
 };
 
 mock.module('../vercel.js', () => ({
-  vercelAccount: async () => ({ username: 'tester', teams: [{ id: 'team_1', slug: 'company' }] }),
+  vercelAccount: async () => ({ username: scenario.user ?? 'tester', teams: [{ id: scenario.team ?? 'team_1', slug: 'company' }] }),
+  revokeGatewayKey: async ({ teamId, id }) => {
+    if (scenario.failedRevoke) throw Object.assign(new Error('Failed'), { reason: 'unknown_outcome' });
+    fs.writeFileSync(path.join(process.env.HOME, 'revoked'), JSON.stringify({ teamId, id }), { flag: 'wx' });
+  },
   createGatewayKey: async options => {
     fs.writeFileSync(path.join(process.env.HOME, 'created'), JSON.stringify(options), { flag: 'wx' });
     return { id: 'key_1', secret: 'do-not-print' };
