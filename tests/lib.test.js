@@ -26,6 +26,7 @@ import {
 
 const DEFAULT_PARSED_ARGS = {
   speakers: false,
+  rawJson: true,
   version: false,
   provider: DEFAULT_PROVIDER,
   filePatterns: [],
@@ -103,6 +104,15 @@ describe('parseArgs', () => {
 
   test('--provider requires a value', () => {
     expect(() => parseArgs(['--provider'])).toThrow('--provider requires a value');
+  });
+
+  test('the last JSON flag wins without consuming a file pattern', () => {
+    expect(parseArgs(['--raw-json', 'a.mp3', '--no-raw-json', 'b.mp3'])).toEqual({
+      ...DEFAULT_PARSED_ARGS,
+      rawJson: false,
+      filePatterns: ['a.mp3', 'b.mp3'],
+    });
+    expect(parseArgs(['--no-raw-json', '--raw-json'])).toEqual(DEFAULT_PARSED_ARGS);
   });
 
   test('accepts multiple Gateway vocabulary hints and a quoted file pattern', () => {

@@ -66,6 +66,7 @@ export function normalizeProvider(provider) {
 export function parseArgs(args) {
   const options = {
     speakers: false,
+    rawJson: true,
     version: false,
     provider: DEFAULT_PROVIDER,
     filePatterns: [],
@@ -76,8 +77,8 @@ export function parseArgs(args) {
 
     if (arg === '--speakers') {
       options.speakers = true;
-    } else if (arg === '--raw-json') {
-      options.rawJson = true;
+    } else if (arg === '--raw-json' || arg === '--no-raw-json') {
+      options.rawJson = arg === '--raw-json';
     } else if (arg === '--keyterm') {
       const term = args[++index]?.trim();
       if (!term || term.startsWith('--')) {

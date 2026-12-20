@@ -49,7 +49,12 @@ Transcribe with speaker labels:
 transcribe --speakers "recordings/*.mp3"
 ```
 
-The Gateway path sends MP3, WAV, FLAC, and Opus files directly. It uses FFmpeg to extract or convert audio from other media formats, including MP4 and M4A. With `--speakers` it writes speaker turns from Microsoft's returned speaker IDs. Use `--raw-json` to also save `<basename>.transcript.raw.json` with word timestamps, and repeat `--keyterm "word or phrase"` for each vocabulary hint. These options apply to new transcriptions.
+The Gateway path sends MP3, WAV, FLAC, and Opus files directly. It uses FFmpeg to extract or convert audio from other media formats, including MP4 and M4A. With `--speakers` it writes speaker turns from Microsoft's returned speaker IDs. Repeat `--keyterm "word or phrase"` for each vocabulary hint.
+
+To save only the text transcript, opt out of the default raw JSON file.
+```bash
+transcribe --no-raw-json recording.mp3
+```
 
 Transcribe using glob patterns:
 ```bash
@@ -76,7 +81,9 @@ transcribe "*.mp3"
 
 ## Output
 
-- Transcript files are saved with the same name as the input file plus `.txt` extension
+- Each new transcription writes `<basename>.txt` and the full Gateway response with word timestamps in `<basename>.transcript.raw.json` beside the input.
+- `--no-raw-json` requests segment timing and skips the JSON write. Existing JSON files are left alone. `--raw-json` still works. If both flags appear, the last one wins.
+- An existing `<basename>.txt` skips the input, even if the JSON file is missing.
 - Log files are stored in the `logs/` directory with timestamps. Set `TRANSCRIBE_LOG_DIR` to override the directory (relative paths resolve from the working directory); missing directories are created automatically.
 - Console output provides real-time status and summary statistics
 

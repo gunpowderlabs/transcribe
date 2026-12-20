@@ -56,6 +56,7 @@ describe('CLI argument handling', () => {
     expect(out).toContain('Usage:');
     expect(out).toContain('--provider');
     expect(out).toContain('--speakers');
+    expect(out).toContain('--no-raw-json');
     expect(out).toContain('--version');
   });
 
@@ -121,9 +122,21 @@ describe('CLI argument handling', () => {
     expect(fs.existsSync(path.join(tmpDir, 'needs-gateway-key.txt'))).toBe(false);
   });
 
-  test('requests MAI-Transcribe-2.5 and writes speaker labels with the default provider', () => {
-    const inputPath = path.join(tmpDir, 'default-transcription.mp3');
-    const preload = path.join(tmpDir, 'mock-gateway.js');
+  test.each([
+    ['default', [], 'word'],
+    ['opt-out', ['--no-raw-json'], 'segment'],
+    ['explicit', ['--raw-json'], 'word'],
+  ])('Gateway timestamp and output behavior for %s', (name, flags, timestamps) => {
+    const base = path.join(tmpDir, name);
+    const inputPath = base + '.mp3';
+    const preload = base + '-gateway.js';
+    const response = {
+      text: 'Test transcript',
+      durationInSeconds: 2,
+      providerMetadata: {
+        azure: { phrases: [{ speaker: 1, text: 'Test transcript' }] },
+      },
+    };
     fs.writeFileSync(inputPath, 'test audio');
     fs.writeFileSync(preload, `
       globalThis.fetch = async (url, request) => {
@@ -131,23 +144,35 @@ describe('CLI argument handling', () => {
             request.headers['ai-model-id'] !== 'microsoft/mai-transcribe-2.5') {
           throw new Error('Unexpected default transcription endpoint or model');
         }
-        return Response.json({
-          text: 'Test transcript',
-          durationInSeconds: 2,
-          providerMetadata: {
-            azure: { phrases: [{ speaker: 1, text: 'Test transcript' }] },
-          },
-        });
+        const options = JSON.parse(request.body).providerOptions.azure;
+        if (options.timestamps !== '${timestamps}' || !options.diarization.enabled) {
+          throw new Error('Unexpected timestamp or speaker options');
+        }
+        return Response.json(${JSON.stringify(response)});
       };
     `);
 
-    const result = runCli(['--speakers', inputPath], {
+    const result = runCli(['--speakers', ...flags, inputPath], {
       preload,
       env: { AI_GATEWAY_API_KEY: 'test-gateway-key' },
     });
 
     expect(result.status).toBe(0);
-    expect(fs.readFileSync(path.join(tmpDir, 'default-transcription.txt'), 'utf8'))
-      .toBe('Speaker 1: Test transcript');
+    expect(fs.readFileSync(base + '.txt', 'utf8')).toBe('Speaker 1: Test transcript');
+    const rawPath = base + '.transcript.raw.json';
+    if (timestamps === 'word') {
+      expect(JSON.parse(fs.readFileSync(rawPath, 'utf8'))).toEqual(response);
+    } else {
+      expect(fs.existsSync(rawPath)).toBe(false);
+    }
+  });
+
+  test('skips existing text without requesting missing JSON', () => {
+    const base = path.join(tmpDir, 'existing');
+    fs.writeFileSync(base + '.mp3', 'test audio');
+    fs.writeFileSync(base + '.txt', 'Existing text');
+    expect(runCli([base + '.mp3']).status).toBe(0);
+    expect(fs.readFileSync(base + '.txt', 'utf8')).toBe('Existing text');
+    expect(fs.existsSync(base + '.transcript.raw.json')).toBe(false);
   });
 });
