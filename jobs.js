@@ -98,8 +98,21 @@ function decide({ input, text, raw, fromRaw, outputs, checkSiblings }, options) 
     return fromRaw ? 'render' : 'transcribe';
   }
   const existing = outputs.filter(output => fs.existsSync(output.file));
-  for (const { file } of existing) {
-    if (!fs.readFileSync(file, 'utf8').trim()) throw new Error(`Empty transcript: ${file}. Review before retrying.`);
+  for (const { file, format } of existing) {
+    const content = fs.readFileSync(file, 'utf8').trim();
+    if (!content) throw new Error(`Empty transcript: ${file}. Review before retrying.`);
+    const captions = format === 'srt' || format === 'vtt';
+    const cues = captions ? content.split(/\r?\n\r?\n/).filter(block => block.includes('-->')) : [];
+    if (captions && (!cues.length || cues.some(cue =>
+      !/^(?:\d+:)?\d{2}:\d{2}[,.]\d{3} --> (?:\d+:)?\d{2}:\d{2}[,.]\d{3}.*\r?\n\S/m.test(cue)))) {
+      throw Object.assign(new Error(`Missing or invalid timed cues in ${file}. Preserve it and export to another directory.`),
+        { reason: 'invalid_captions' });
+    }
+    const labeled = value => /^(?:\*\*)?Speaker \d+(?:\.\d+)?:/m.test(value);
+    if (options.speakers && !(captions ? cues.every(labeled) : labeled(content))) {
+      throw Object.assign(new Error(`Missing speaker labels in ${file}. Keep it and check the raw response before retranscribing.`),
+        { reason: 'missing_speaker_labels' });
+    }
   }
   if (existing.length === outputs.length) return 'skip';
   if (fs.existsSync(raw)) return 'render';

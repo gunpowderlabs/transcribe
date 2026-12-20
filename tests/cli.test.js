@@ -376,10 +376,10 @@ test('dry run estimates only uploads without keys, writes or requests', () => {
 test('renders all requested formats from one response and preserves existing edits', () => {
   const base = path.join(tmpDir, 'export');
   fs.writeFileSync(base + '.transcript.raw.json', JSON.stringify(sample));
-  fs.writeFileSync(base + '.txt', 'edited');
+  fs.writeFileSync(base + '.txt', 'Speaker 1: edited');
   const result = runCli(['--speakers', '--format', 'txt,md', '--format', 'srt,vtt', base + '.transcript.raw.json']);
   expect(result.status).toBe(0);
-  expect(fs.readFileSync(base + '.txt', 'utf8')).toBe('edited');
+  expect(fs.readFileSync(base + '.txt', 'utf8')).toBe('Speaker 1: edited');
   expect(fs.readFileSync(base + '.md', 'utf8')).toContain('**Speaker 1:** Ready?');
   expect(fs.readFileSync(base + '.srt', 'utf8')).toBe('1\n00:00:00,250 --> 00:00:00,950\nSpeaker 1: Ready?\n\n');
   expect(fs.readFileSync(base + '.vtt', 'utf8')).toBe('WEBVTT\n\n00:00:00.250 --> 00:00:00.950\nSpeaker 1: Ready?\n\n');
@@ -506,4 +506,20 @@ test('diagnostic log failures preserve successful uploads and files', () => {
   expect(report.logFile).toBeNull();
   expect(report.results[0].warnings.join(' ')).toContain('TRANSCRIBE_LOG_DIR');
   expect(fs.readFileSync(report.results[0].files[0], 'utf8')).toBe('Ready?');
+});
+
+test('reuse checks speaker labels and caption timing without overwriting edits', () => {
+  const input = recording('edited.mp3');
+  const text = path.join(tmpDir, 'edited.txt');
+  fs.writeFileSync(text, 'Personal edits');
+  for (const extra of [[], ['--dry-run']]) {
+    const result = runCli([...extra, '--speakers', input]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('speaker labels');
+  }
+  expect(fs.readFileSync(text, 'utf8')).toBe('Personal edits');
+  fs.writeFileSync(text, 'Speaker 1.2: Personal edits');
+  expect(runCli(['--speakers', input]).status).toBe(0);
+  fs.writeFileSync(path.join(tmpDir, 'edited.srt'), 'no cues');
+  expect(runCli(['--format', 'srt', input]).stderr).toContain('timed cues');
 });
