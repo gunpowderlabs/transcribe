@@ -1,10 +1,48 @@
 {
-  "name": "transcribe",
-  "version": "2.2.0",
+  "name": "@gunpowderlabs/transcribe",
+  "version": "2.3.0",
+  "description": "Transcribe audio and video with Microsoft MAI-Transcribe-2.5 via Vercel AI Gateway. Export speaker-labeled text, Markdown, subtitles and raw JSON.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gunpowderlabs/transcribe.git"
+  },
+  "homepage": "https://github.com/gunpowderlabs/transcribe#readme",
+  "bugs": {
+    "url": "https://github.com/gunpowderlabs/transcribe/issues"
+  },
+  "keywords": [
+    "transcription",
+    "speech-to-text",
+    "diarization",
+    "subtitles",
+    "vercel-ai-gateway",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
-    "transcribe": "./transcribe.js"
+    "transcribe": "transcribe.js"
   },
+  "files": [
+    "auth.js",
+    "doctor.js",
+    "errors.js",
+    "formats.js",
+    "gateway.js",
+    "help.js",
+    "jobs.js",
+    "lib.js",
+    "media.js",
+    "profiles.js",
+    "transcribe.js",
+    "vercel.js"
+  ],
   "scripts": {
     "ci": "bun test",
     "test": "bun test"

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "transcribe",
+      "name": "@gunpowderlabs/transcribe",
       "dependencies": {
         "@inquirer/prompts": "7.10.1",
         "@napi-rs/keyring": "2.1.3",

@@ -15,7 +15,7 @@ async function checkTool(name, signal) {
     });
     if (node) {
       const [, major, minor] = /^v(\d+)\.(\d+)\./.exec(stdout) ?? [];
-      if (Number(major) >= 22 || (major === '20' && Number(minor) >= 3)) {
+      if (Number(major) >= 22) {
         return { name, status: 'pass', message: `Node.js ${major}.${minor}` };
       }
     } else if (stdout.startsWith(name + ' version ')) {
