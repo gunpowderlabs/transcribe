@@ -78,7 +78,7 @@ For multiple requests, the raw file contains `chunks` with each part's `offsetMi
 
 ## Choose an output directory
 
-Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together. The directory also holds a private `.<basename>.source` file with a hash of the source path to guard against different inputs sharing a destination. When the destination has no raw response, the CLI also checks beside the recording for reusable JSON. Pass the JSON directly if the recording is unavailable.
+Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together. New transcriptions write a private `.<basename>.source` file with hashes of the input path and content. Keep it with your outputs to detect replaced recordings. Legacy recordings without markers still use filename matching. When the destination has no raw response, the CLI also checks beside the recording for reusable JSON. Pass the JSON directly if the recording is unavailable.
 
 ## Replace existing outputs
 

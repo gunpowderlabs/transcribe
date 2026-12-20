@@ -458,3 +458,16 @@ test('help explains paid and offline operations without starting a batch', () =>
     expect(result.stdout).toContain(flag);
   }
 });
+
+test('a replaced source cannot silently reuse text or JSON even when the size matches', () => {
+  const input = recording('changed.mp3');
+  expect(runCli([input], gateway()).status).toBe(0);
+  fs.writeFileSync(input, 'different audio');
+  for (const args of [[input], ['--format', 'md', input], ['--output-dir', path.join(tmpDir, 'new'), input]]) {
+    const result = runCli(args);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Recording changed');
+  }
+  expect(runCli(['--force', input], gateway()).status).toBe(0);
+  expect(runCli([input]).status).toBe(0);
+});

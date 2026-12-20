@@ -7,6 +7,27 @@ import { render } from './formats.js';
 import { durationMs } from './media.js';
 import { PRICE_PER_MINUTE, readTranscript, transcribeWithGateway } from './gateway.js';
 
+function markerFor(text) {
+  return path.join(path.dirname(text), '.' + path.basename(text, '.txt') + '.source');
+}
+
+async function fingerprint(input) {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(input)) hash.update(chunk);
+  return createHash('sha256').update(input).digest('hex') + ':' + hash.digest('hex');
+}
+
+function checkSource(marker, source, force) {
+  if (!marker || !fs.existsSync(marker)) return;
+  const stored = fs.readFileSync(marker, 'utf8');
+  if (stored.split(':')[0] !== source.split(':')[0]) {
+    throw new Error(`Output collision at ${marker}. Choose another output directory.`);
+  }
+  if (!force && stored !== source) {
+    throw new Error('Recording changed. Choose another output directory or use --force to replace existing exports.');
+  }
+}
+
 export async function planJobs(options) {
   const inputs = new Set();
   for (const pattern of options.filePatterns) {
@@ -32,7 +53,8 @@ export async function planJobs(options) {
     const reuseAdjacent = !fromRaw && !options.force && destination !== adjacent &&
       !fs.existsSync(destination) && fs.existsSync(adjacent);
     const raw = fromRaw ? input : reuseAdjacent ? adjacent : destination;
-    const marker = text === sourceText ? null : path.join(outputDir, '.' + path.basename(text, '.txt') + '.source');
+    const external = text !== sourceText;
+    const marker = fromRaw && !external ? null : markerFor(text);
     const outputs = (options.formats ?? ['txt']).map(format => ({
       format, file: text.slice(0, -4) + '.' + format,
     }));
@@ -46,20 +68,22 @@ export async function planJobs(options) {
       const stat = fs.lstatSync(file, { throwIfNoEntry: false });
       if (stat && !stat.isFile()) throw new Error(`Unsafe output path: ${file}`);
     }
-    const source = createHash('sha256').update(input).digest('hex');
-    if (marker && (fs.existsSync(marker)
-      ? fs.readFileSync(marker, 'utf8') !== source
-      : targets.some(file => fs.existsSync(file)))) {
+    if (external && !fs.existsSync(marker) && targets.some(file => fs.existsSync(file))) {
       throw new Error(`Output collision at ${text}. Choose another output directory.`);
     }
-    if (reuseAdjacent && !fs.lstatSync(raw).isFile()) throw new Error(`Unsafe response path: ${raw}`);
-    jobs.push({ input, text, raw, fromRaw, marker, source, outputs, reuseAdjacent });
+    const source = marker ? await fingerprint(input) : null;
+    checkSource(marker, source, options.force);
+    if (reuseAdjacent) {
+      if (!fs.lstatSync(raw).isFile()) throw new Error(`Unsafe response path: ${raw}`);
+      checkSource(markerFor(sourceText), source, false);
+    }
+    jobs.push({ input, text, raw, fromRaw, marker, source, outputs, external, checkSiblings: !external || reuseAdjacent });
   }
   return jobs.map(job => ({ ...job, action: decide(job, options) }));
 }
 
-function decide({ input, text, raw, fromRaw, marker, outputs, reuseAdjacent }, options) {
-  if ((!marker || reuseAdjacent) && !fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
+function decide({ input, text, raw, fromRaw, outputs, checkSiblings }, options) {
+  if (checkSiblings && !fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
     const dir = path.dirname(input);
     const sibling = fs.readdirSync(dir).some(name =>
       /\.(mp3|wav|flac|opus|ogg|aac|m4[abv]|mp4|mov|webm|mkv|avi|aiff?|wma)$/i.test(name) &&
@@ -126,7 +150,9 @@ export async function runJob(job, options) {
     debug: result.debugMetadata,
   };
   try {
-    if (job.marker && !fs.existsSync(job.marker)) publish(job.marker, job.source);
+    if (job.marker && !options.force && !fs.existsSync(job.marker) && (!local || job.external)) {
+      publish(job.marker, job.source);
+    }
     const saveRaw = !local && options.rawJson;
     const saveResponse = () => {
       publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n', options.force);
@@ -141,6 +167,7 @@ export async function runJob(job, options) {
       publish(file, contents, options.force);
       saved.push(file);
     }
+    if (job.marker && options.force) publish(job.marker, job.source, true);
     if (local || saveRaw) files.push(raw);
     return outcome;
   } catch (error) {
