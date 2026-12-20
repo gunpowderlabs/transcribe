@@ -40,6 +40,7 @@
     "lib.js",
     "media.js",
     "profiles.js",
+    "skills/transcribe/SKILL.md",
     "transcribe.js",
     "vercel.js"
   ],

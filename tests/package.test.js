@@ -15,7 +15,8 @@ test('npm ships the public CLI without local recordings or configuration', () =>
     expect(pkg.name).toBe('@gunpowderlabs/transcribe');
     expect(pkg.files.map(file => file.path).sort()).toEqual([
       'LICENSE', 'README.md', 'auth.js', 'doctor.js', 'errors.js', 'formats.js', 'gateway.js',
-      'help.js', 'jobs.js', 'lib.js', 'media.js', 'package.json', 'profiles.js', 'transcribe.js', 'vercel.js',
+      'help.js', 'jobs.js', 'lib.js', 'media.js', 'package.json', 'profiles.js',
+      'skills/transcribe/SKILL.md', 'transcribe.js', 'vercel.js',
     ]);
     if (process.platform !== 'win32') {
       expect(pkg.files.find(file => file.path === 'transcribe.js').mode & 0o111).toBeTruthy();
