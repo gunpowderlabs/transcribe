@@ -1,16 +1,5 @@
 #!/usr/bin/env node
 
-// Suppress the punycode deprecation warning
-process.emitWarning = (warning, ...args) => {
-  if (typeof warning === 'string' && warning.includes('punycode')) {
-    return;
-  }
-  return process._originalEmitWarning(warning, ...args);
-};
-process._originalEmitWarning = process.emitWarning;
-
-import { createClient } from '@deepgram/sdk';
-import { AssemblyAI } from 'assemblyai';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -22,18 +11,7 @@ import Table from 'cli-table3';
 import cliProgress from 'cli-progress';
 import { transcribeWithGateway } from './gateway.js';
 import {
-  ASSEMBLYAI_API_KEY_ENV_VARS,
-  buildDeepgramOptions,
-  buildAssemblyAIOptions,
-  calculateAssemblyAICost,
-  calculateCost,
   deriveOutputPath,
-  DEFAULT_ASSEMBLYAI_BASE_URL,
-  DEFAULT_DIARIZE_MODEL,
-  DEFAULT_PROVIDER,
-  formatAssemblyAITranscript,
-  formatTranscript,
-  getAssemblyAIApiKey,
   loadCliEnv,
   normalizeProvider,
   parseArgs,
@@ -174,143 +152,9 @@ const logger = {
   }
 };
 
-const PROVIDER_LABELS = {
-  gateway: 'Vercel AI Gateway',
-  deepgram: 'Deepgram',
-  assembly: 'AssemblyAI',
-};
-
-function getProviderLabel(provider) {
-  return PROVIDER_LABELS[provider] || provider;
-}
-
-function getProviderApiKey(provider) {
-  if (provider === 'gateway') return process.env.AI_GATEWAY_API_KEY;
-  if (provider === 'assembly') {
-    return getAssemblyAIApiKey();
-  }
-
-  return process.env.DEEPGRAM_API_KEY || null;
-}
-
-function getMissingApiKeyMessage(provider) {
-  if (provider === 'gateway') {
-    return 'Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY in ~/.env.local or your environment.';
-  }
-  if (provider === 'assembly') {
-    return `Missing AssemblyAI API key. Set ${ASSEMBLYAI_API_KEY_ENV_VARS.join(' or ')} in ~/.env.local or your environment.`;
-  }
-
-  return 'Missing Deepgram API key. Set DEEPGRAM_API_KEY in .env or your environment.';
-}
-
-function getAssemblyAIModelUsed(transcript) {
-  return transcript.speech_model_used ||
-    transcript.json_response?.speech_model_used ||
-    transcript.speech_model ||
-    transcript.json_response?.speech_model ||
-    null;
-}
-
-function getAssemblyAIDurationSeconds(transcript) {
-  return Number(
-    transcript.audio_duration ||
-    transcript.json_response?.audio_duration ||
-    transcript.audio_duration_seconds ||
-    0
-  );
-}
-
-async function transcribeWithDeepgram(fileBuffer, options) {
-  const apiKey = getProviderApiKey('deepgram');
-  if (!apiKey) {
-    throw new Error(getMissingApiKeyMessage('deepgram'));
-  }
-
-  const deepgram = createClient(apiKey);
-  const deepgramOptions = buildDeepgramOptions(options);
-  const { result, error } = await deepgram.listen.prerecorded.transcribeFile(
-    fileBuffer,
-    deepgramOptions
-  );
-
-  if (error) throw error;
-
-  const alternative = result.results.channels[0].alternatives[0];
-  const transcript = alternative.transcript;
-  const paragraphs = alternative.paragraphs?.paragraphs || [];
-  const words = alternative.words || [];
-
-  const formattedText = formatTranscript({
-    transcript,
-    paragraphs,
-    words,
-    speakers: options.speakers,
-  });
-
-  const costInfo = calculateCost(result.metadata.duration, result.metadata.model_info);
-
-  return {
-    formattedText,
-    duration: result.metadata.duration,
-    costInfo,
-    debugMetadata: {
-      duration: result.metadata.duration,
-      channels: result.metadata.channels,
-      model: result.metadata.model_info,
-      request_id: result.metadata.request_id,
-      diarize_model: options.speakers ? DEFAULT_DIARIZE_MODEL : undefined,
-    },
-  };
-}
-
-async function transcribeWithAssemblyAI(inputFilePath, options) {
-  const apiKey = getProviderApiKey('assembly');
-  if (!apiKey) {
-    throw new Error(getMissingApiKeyMessage('assembly'));
-  }
-
-  const client = new AssemblyAI({
-    apiKey,
-    baseUrl: process.env.ASSEMBLYAI_BASE_URL || DEFAULT_ASSEMBLYAI_BASE_URL,
-  });
-  const transcript = await client.transcripts.transcribe({
-    audio: inputFilePath,
-    ...buildAssemblyAIOptions(options),
-  });
-
-  if (transcript.status === 'error') {
-    throw new Error(`AssemblyAI transcription failed: ${transcript.error || 'unknown error'}`);
-  }
-
-  const duration = getAssemblyAIDurationSeconds(transcript);
-  const model = getAssemblyAIModelUsed(transcript);
-  const costInfo = calculateAssemblyAICost(duration, model, {
-    speakers: options.speakers,
-  });
-  const formattedText = formatAssemblyAITranscript(transcript, {
-    speakers: options.speakers,
-  });
-
-  return {
-    formattedText,
-    duration,
-    costInfo,
-    debugMetadata: {
-      id: transcript.id,
-      status: transcript.status,
-      speech_model_used: model,
-      audio_duration: duration,
-      base_url: process.env.ASSEMBLYAI_BASE_URL || DEFAULT_ASSEMBLYAI_BASE_URL,
-      speaker_labels: options.speakers,
-    },
-  };
-}
+const providerName = 'Vercel AI Gateway';
 
 const transcribeFile = async (inputFilePath, options = {}) => {
-  const provider = options.provider || DEFAULT_PROVIDER;
-  const providerName = getProviderLabel(provider);
-
   // Set status for UI updates
   cliStatus.isProcessing = true;
   cliStatus.currentFile = path.basename(inputFilePath);
@@ -369,18 +213,7 @@ const transcribeFile = async (inputFilePath, options = {}) => {
       spinner.text = `Sending ${fileSizeMB} MB to ${providerName} API with speaker diarization: ${cliStatus.currentFile}`;
     }
 
-    let transcriptionResult;
-    switch (provider) {
-      case 'gateway':
-        transcriptionResult = await transcribeWithGateway(inputFilePath, options, getProviderApiKey(provider));
-        break;
-      case 'assembly':
-        transcriptionResult = await transcribeWithAssemblyAI(inputFilePath, options);
-        break;
-      case 'deepgram':
-        transcriptionResult = await transcribeWithDeepgram(fs.readFileSync(inputFilePath), options);
-        break;
-    }
+    const transcriptionResult = await transcribeWithGateway(inputFilePath, options, process.env.AI_GATEWAY_API_KEY);
     const { costInfo, duration, formattedText } = transcriptionResult;
     
     if (options.rawJson) {
@@ -493,7 +326,6 @@ const processFiles = async () => {
   process.stdout.write('\x1Bc');
   
   // Display a fancy header
-  const providerName = getProviderLabel(options.provider);
   console.log(chalk.bold.blue(`\n📝 TRANSCRIPTION CLI (${providerName}) 📝`));
   console.log(chalk.blue('─'.repeat(50)));
   
@@ -507,21 +339,9 @@ const processFiles = async () => {
     process.exit(1);
   }
 
-  if (options.provider !== 'gateway' && (options.rawJson || options.keyterms?.length)) {
-    logger.error('--raw-json and --keyterm require the Gateway provider.');
-    process.exitCode = 1;
-    logStream.end();
-    return;
-  }
-
   // Log options being used
   logger.info(`Provider: ${providerName}`);
-  if (options.speakers) {
-    const diarizationDetail = options.provider === 'deepgram'
-      ? ` (${DEFAULT_DIARIZE_MODEL})`
-      : '';
-    logger.info(`Speaker diarization enabled${diarizationDetail}`);
-  }
+  if (options.speakers) logger.info('Speaker diarization enabled');
   
   logger.info(`Processing patterns: ${options.filePatterns.join(', ')}`);
 
@@ -553,8 +373,8 @@ const processFiles = async () => {
     !fs.existsSync(deriveOutputPath(file))
   );
 
-  if (hasFilesToTranscribe && !getProviderApiKey(options.provider)) {
-    logger.error(getMissingApiKeyMessage(options.provider));
+  if (hasFilesToTranscribe && !process.env.AI_GATEWAY_API_KEY) {
+    logger.error('Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY in ~/.env.local or your environment.');
     process.exit(1);
   }
   

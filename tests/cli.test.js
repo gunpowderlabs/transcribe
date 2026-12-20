@@ -27,8 +27,6 @@ function runCli(args = [], { env = {}, preload } = {}) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      DEEPGRAM_API_KEY: 'test-key-not-used',
-      ASSEMBLYAI_API_KEY: 'test-assembly-key-not-used',
       AI_GATEWAY_API_KEY: '',
       TRANSCRIBE_LOG_DIR: path.join(tmpDir, 'logs'),
       TRANSCRIBE_PROVIDER: '',
@@ -79,19 +77,19 @@ describe('CLI argument handling', () => {
   test('rejects Deepgram before checking for matching files', () => {
     const result = runCli(['--provider', 'deepgram', 'missing.mp3']);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Provider "deepgram" is disabled');
+    expect(result.stderr).toContain('Unsupported provider "deepgram"');
   });
 
   test('rejects an AssemblyAI alias in --provider=value', () => {
     const result = runCli(['--provider=assemblyai', 'missing.mp3']);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Provider "assemblyai" is disabled');
+    expect(result.stderr).toContain('Unsupported provider "assemblyai"');
   });
 
   test('rejects disabled providers set through the environment', () => {
     const result = runCli(['missing.mp3'], { env: { TRANSCRIBE_PROVIDER: 'assembly' } });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Provider "assembly" is disabled');
+    expect(result.stderr).toContain('Unsupported provider "assembly"');
   });
 
   test('accepts an explicit Gateway flag over an old provider setting', () => {

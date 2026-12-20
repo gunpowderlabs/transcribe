@@ -1,6 +1,6 @@
 # Transcription CLI
 
-A command-line tool for batch transcribing recordings with Microsoft MAI-Transcribe-2.5 (`microsoft/mai-transcribe-2.5`) through Vercel AI Gateway. AssemblyAI and Deepgram are temporarily disabled.
+A command-line tool for batch transcribing recordings with Microsoft MAI-Transcribe-2.5 (`microsoft/mai-transcribe-2.5`) through Vercel AI Gateway. This is the only transcription route.
 
 ## Features
 
@@ -16,8 +16,8 @@ A command-line tool for batch transcribing recordings with Microsoft MAI-Transcr
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/yourusername/transcribe.git
-   cd transcribe
+   git clone https://github.com/gunpowderlabs/deepgram-transcribe.git
+   cd deepgram-transcribe
    ```
 
 2. Install dependencies:

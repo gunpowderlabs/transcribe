@@ -1,15 +1,10 @@
-# Deepgram Project Guidelines
+# Microsoft transcription CLI
 
-## Build Commands
-- Install dependencies: `bun install`
-- Run the transcription example: `bun transcribe.js`
+## Verification
 
-## Development Commands
-- Lint: `bun run lint` - Runs all linting
-- Format: `bun run format` - Formats code with Prettier
-- Build: `bun run build` - Builds all distribution formats
-- Test: `bun test` - Runs all tests
-- Single test: `bun test -t "test name"` - Runs specific test
+- Install with `bun install --frozen-lockfile`. Run `bun run ci` before each commit.
+- Use local fixtures and mocked Gateway responses for tests. A real upload requires authorization for the recording.
+- Use `transcribe --speakers recording.mp3` for a new speaker transcript.
 
 ## Code Style
 - **TypeScript**: Use strong typing throughout
@@ -19,4 +14,4 @@
 - **Imports**: Group by type (core, third-party, internal), use named exports
 - **Formatting**: 2-space indentation, semicolons, single quotes
 - **Structure**: Maintain modular architecture with clear separation of concerns
-- **Environment**: Use dotenv for configuration, set DEEPGRAM_API_KEY for API access
+- **Environment**: Use dotenv for configuration, set AI_GATEWAY_API_KEY for Microsoft MAI-Transcribe-2.5 via Vercel AI Gateway
