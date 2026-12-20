@@ -113,7 +113,7 @@ export async function createGatewayKey({ teamId, name, amount }, signal) {
   const { apiKey, apiKeyString } = await machine([
     'api', '/v1/api-keys', '--method', 'POST', '--scope', teamId, '--query', `teamId=${teamId}`, '--input', '-', '--raw',
   ], signal, input);
-  if (!identifier(apiKey?.id) || (apiKey.teamId && apiKey.teamId !== teamId) ||
+  if (!identifier(apiKey?.id) || ('teamId' in apiKey && apiKey.teamId !== teamId) ||
       typeof apiKeyString !== 'string' || !/^\S+$/.test(apiKeyString) || apiKey.id === apiKeyString) {
     throw uncertain();
   }

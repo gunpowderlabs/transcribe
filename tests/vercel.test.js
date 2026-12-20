@@ -95,9 +95,14 @@ test('creates scoped keys via JSON stdin and omits unlimited quota', async () =>
 });
 
 test('ambiguous creation results never leak output or trigger a retry', async () => {
-  const calls = mock([0, { apiKeyString: 'vck_secret' }], [1, created, 'vck_stderr'],
-    [0, { ...created, apiKey: { id: 'key_1', teamId: 'wrong' } }]);
-  for (let index = 1; index <= 2; index++) {
+  const replies = [
+    [0, { apiKeyString: 'vck_secret' }],
+    [1, created, 'vck_stderr'],
+    [0, { ...created, apiKey: { id: 'key_1', teamId: 'wrong' } }],
+    [0, { ...created, apiKey: { id: 'key_1', teamId: null } }],
+  ];
+  const calls = mock(...replies);
+  for (let index = 1; index <= replies.length; index++) {
     const error = await createGatewayKey(key).catch(err => err);
     expect(error.reason).toBe('unknown_outcome');
     expect(error.stack + JSON.stringify(error)).not.toContain('vck_');
