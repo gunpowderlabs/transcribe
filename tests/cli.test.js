@@ -372,3 +372,31 @@ test('dry run estimates only uploads without keys, writes or requests', () => {
   expect(result.stdout).toContain(path.join(out, 'estimate.transcript.raw.json'));
   expect(fs.existsSync(out)).toBe(false);
 });
+
+test('renders all requested formats from one response and preserves existing edits', () => {
+  const base = path.join(tmpDir, 'export');
+  fs.writeFileSync(base + '.transcript.raw.json', JSON.stringify(sample));
+  fs.writeFileSync(base + '.txt', 'edited');
+  const result = runCli(['--speakers', '--format', 'txt,md', '--format', 'srt,vtt', base + '.transcript.raw.json']);
+  expect(result.status).toBe(0);
+  expect(fs.readFileSync(base + '.txt', 'utf8')).toBe('edited');
+  expect(fs.readFileSync(base + '.md', 'utf8')).toContain('**Speaker 1:** Ready?');
+  expect(fs.readFileSync(base + '.srt', 'utf8')).toBe('1\n00:00:00,250 --> 00:00:00,950\nSpeaker 1: Ready?\n\n');
+  expect(fs.readFileSync(base + '.vtt', 'utf8')).toBe('WEBVTT\n\n00:00:00.250 --> 00:00:00.950\nSpeaker 1: Ready?\n\n');
+});
+
+test('offsets caption times for each part and fails on missing timing', () => {
+  const base = path.join(tmpDir, 'timed');
+  const raw = base + '.transcript.raw.json';
+  fs.writeFileSync(raw, JSON.stringify({ chunks: [0, 60000].map(offsetMilliseconds => ({ offsetMilliseconds, response: sample })) }));
+  expect(runCli(['--format', 'srt', raw]).status).toBe(0);
+  expect(fs.readFileSync(base + '.srt', 'utf8')).toContain('2\n00:01:00,250 --> 00:01:00,950');
+  fs.writeFileSync(raw, JSON.stringify({ text: 'No times' }));
+  expect(runCli(['--format', 'vtt', raw]).status).toBe(1);
+  expect(fs.existsSync(base + '.vtt')).toBe(false);
+});
+
+test('rejects invalid format before any upload', () => {
+  expect(runCli(['--format', 'exe', recording('unsafe.mp3')], gateway()).status).toBe(1);
+  expect(fs.existsSync(path.join(tmpDir, 'unsafe.txt'))).toBe(false);
+});

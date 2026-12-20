@@ -16,8 +16,9 @@ const usage = `Usage: transcribe [options] recording.mp3 "calls/*.mp3"
   --provider gateway    Use Microsoft MAI-Transcribe-2.5 (default)
   --speakers            Enable speaker diarization
   --raw-json            Save the response with word timestamps (default)
-  --no-raw-json         Save only the text transcript
+  --no-raw-json         Omit the raw response
   --keyterm <phrase>    Supply a vocabulary hint (repeatable)
+  --format <list>       Select txt (default), md, srt, vtt. Separate with commas
   --dry-run             Preview uploads, local work and cost without writes
   --force               Replace outputs. Media inputs incur a new request
   --output-dir <dir>    Write transcripts to this directory
@@ -77,7 +78,7 @@ async function main(args) {
       row = await runJob(job, options);
       spinner.succeed(`${row.action}: ${row.files.join(', ')}`);
       for (const message of row.warnings) console.warn(chalk.yellow(`Warning: ${message}`));
-      if (options.speakers && row.action !== 'skip') {
+      if (options.speakers && row.action !== 'skip' && row.files.includes(job.text)) {
         console.log(`To assign speaker names, run: assign-speakers "${job.text}"`);
       }
     } catch (error) {

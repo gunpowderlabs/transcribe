@@ -81,9 +81,9 @@ transcribe "*.mp3"
 
 ## Output
 
-- Each new transcription writes `<basename>.txt` and the full Gateway response with word timestamps in `<basename>.transcript.raw.json` beside the input.
+- By default, each new transcription writes `<basename>.txt` and the full Gateway response with word timestamps in `<basename>.transcript.raw.json` beside the input.
 - `--no-raw-json` requests segment timing and skips the JSON write. Existing JSON files are left alone. `--raw-json` still works. If both flags appear, the last one wins.
-- An existing `<basename>.txt` skips the input, even if the JSON file is missing.
+- The CLI skips a recording when all selected outputs exist and contain text.
 - Log files are stored in the `logs/` directory with timestamps. Set `TRANSCRIBE_LOG_DIR` to override the directory (relative paths resolve from the working directory); missing directories are created automatically.
 - Console output provides real-time status and summary statistics
 
@@ -132,3 +132,7 @@ Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together
 ## Preview a batch
 
 `transcribe --dry-run "calls/*.mp3"` lists the planned uploads, local renders, skips, paths and estimated cost. Only uploads count toward the estimate. The preview uses ffprobe and needs no Gateway credentials. It writes no logs or output files.
+
+## Export text and captions
+
+Select one or more formats with `--format txt,md,srt,vtt`. Without the option the CLI saves TXT. Each output uses the recording basename. For offline exports, run `transcribe --format md,srt,vtt --speakers call.transcript.raw.json`. Captions use timed phrases, one cue per phrase. Missing or invalid times stop subtitle generation. Existing files stay intact unless you use `--force`.

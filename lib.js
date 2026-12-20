@@ -34,6 +34,12 @@ export function parseArgs(args) {
         throw new Error('--keyterm requires a word or phrase.');
       }
       (options.keyterms ??= []).push(term);
+    } else if (arg === '--format') {
+      const formats = (args[++index] ?? '').split(',');
+      if (formats.some(value => !['txt', 'md', 'srt', 'vtt'].includes(value))) {
+        throw new Error('--format expects txt, md, srt or vtt.');
+      }
+      options.formats = [...new Set([...(options.formats ?? []), ...formats])];
     } else if (arg === '--dry-run') {
       options.dryRun = true;
     } else if (arg === '--force') {

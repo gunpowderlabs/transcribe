@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { glob } from 'glob';
 import { deriveOutputPath } from './lib.js';
+import { render } from './formats.js';
 import { durationMs } from './media.js';
 import { PRICE_PER_MINUTE, readTranscript, transcribeWithGateway } from './gateway.js';
 
@@ -28,7 +29,11 @@ export async function planJobs(options) {
     const text = outputDir ? path.join(outputDir, path.basename(sourceText)) : sourceText;
     const raw = fromRaw ? input : text.slice(0, -4) + '.transcript.raw.json';
     const marker = text === sourceText ? null : path.join(outputDir, '.' + path.basename(text, '.txt') + '.source');
-    const targets = fromRaw ? [text] : [text, raw];
+    const outputs = (options.formats ?? ['txt']).map(format => ({
+      format, file: text.slice(0, -4) + '.' + format,
+    }));
+    const targets = outputs.map(output => output.file);
+    if (!fromRaw) targets.push(raw);
     if (marker) targets.push(marker);
     for (const file of targets) {
       const key = file.toLowerCase();
@@ -43,12 +48,12 @@ export async function planJobs(options) {
       : targets.some(file => fs.existsSync(file)))) {
       throw new Error(`Output collision at ${text}. Choose another output directory.`);
     }
-    jobs.push({ input, text, raw, fromRaw, marker, source });
+    jobs.push({ input, text, raw, fromRaw, marker, source, outputs });
   }
   return jobs.map(job => ({ ...job, action: decide(job, options) }));
 }
 
-function decide({ input, text, raw, fromRaw, marker }, options) {
+function decide({ input, text, raw, fromRaw, marker, outputs }, options) {
   if (!marker && !fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
     const dir = path.dirname(input);
     const sibling = fs.readdirSync(dir).some(name =>
@@ -63,11 +68,15 @@ function decide({ input, text, raw, fromRaw, marker }, options) {
     }
     return fromRaw ? 'render' : 'transcribe';
   }
-  if (fs.existsSync(text)) {
-    if (!fs.readFileSync(text, 'utf8').trim()) throw new Error(`Empty transcript: ${text}. Review before retrying.`);
-    return 'skip';
+  const existing = outputs.filter(output => fs.existsSync(output.file));
+  for (const { file } of existing) {
+    if (!fs.readFileSync(file, 'utf8').trim()) throw new Error(`Empty transcript: ${file}. Review before retrying.`);
   }
+  if (existing.length === outputs.length) return 'skip';
   if (fs.existsSync(raw)) return 'render';
+  if (existing.length || fs.existsSync(text)) {
+    throw new Error(`Missing raw response. Use --force for a new transcription of ${input}.`);
+  }
   return 'transcribe';
 }
 
@@ -82,17 +91,17 @@ function publish(file, contents, replace = false) {
   }
 }
 
-export async function previewJob({ input, text, raw, action }, options) {
+export async function previewJob({ input, outputs, raw, action }, options) {
   const upload = action === 'transcribe';
   const duration = upload ? await durationMs(input) / 1000 : 0;
-  const files = [text];
+  const files = outputs.map(output => output.file);
   if (upload ? options.rawJson : fs.existsSync(raw)) files.push(raw);
   return { input, action, files, duration, cost: duration / 60 * PRICE_PER_MINUTE, warnings: [] };
 }
 
 export async function runJob(job, options) {
-  const { input, text, raw, action } = job;
-  const files = [text];
+  const { input, text, raw, action, outputs } = job;
+  const files = outputs.map(output => output.file);
   const row = { input, action, files, cost: 0, duration: 0, warnings: [] };
   if (action === 'skip') {
     if (fs.existsSync(raw)) files.push(raw);
@@ -104,6 +113,10 @@ export async function runJob(job, options) {
   const result = local
     ? readTranscript(JSON.parse(fs.readFileSync(raw, 'utf8')), options)
     : await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY);
+  const pending = outputs.filter(({ file }) => options.force || !fs.existsSync(file));
+  const rendered = pending.map(({ format, file }) => ({
+    file, contents: render(format, result, options.speakers),
+  }));
   if (job.marker && !fs.existsSync(job.marker)) publish(job.marker, job.source);
   if (local) {
     files.push(raw);
@@ -111,7 +124,7 @@ export async function runJob(job, options) {
     publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n', options.force);
     files.push(raw);
   }
-  publish(text, result.formattedText, options.force);
+  for (const { file, contents } of rendered) publish(file, contents, options.force);
   return {
     ...row, duration: result.duration, warnings: result.warnings,
     cost: local ? 0 : result.costInfo.estimatedCost, model: result.costInfo.model,
