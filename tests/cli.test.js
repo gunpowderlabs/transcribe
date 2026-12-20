@@ -672,3 +672,18 @@ test('machine help exposes accepted options and report shapes without configurat
   for (const option of help.options) expect(help.usage).toContain(option.name);
   expect(runCli(['--dry-run', '--', '--help']).status).toBe(1);
 });
+
+test('caption reuse accepts mixed known and unknown speakers and rejects reversed cues', () => {
+  const raw = path.join(tmpDir, 'mixed-cues.transcript.raw.json');
+  const azure = sample.providerMetadata.azure;
+  const phrase = azure.phrases[0];
+  fs.writeFileSync(raw, JSON.stringify({ ...sample, providerMetadata: { azure: {
+    phrases: [phrase, { ...phrase, speaker: null, offsetMilliseconds: 1200 }],
+  } } }));
+  const args = ['--json', '--format=srt,vtt', '--speakers', raw];
+  expect(runCli(args).status).toBe(0);
+  expect(JSON.parse(runCli(args).stdout).results[0].action).toBe('skip');
+  const srt = path.join(tmpDir, 'mixed-cues.srt');
+  fs.writeFileSync(srt, '1\n00:00:03,000 --> 00:00:01,000\nSpeaker 1: Backwards\n');
+  expect(JSON.parse(runCli(args).stderr).reason).toBe('invalid_captions');
+});

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { glob } from 'glob';
 import { deriveOutputPath } from './lib.js';
-import { render } from './formats.js';
+import { checkExportLabels, render } from './formats.js';
 import { durationMs, planParts } from './media.js';
 import { GATEWAY_MODEL, PRICE_PER_MINUTE, readTranscript, transcribeWithGateway } from './gateway.js';
 
@@ -113,16 +113,7 @@ function decide({ input, text, raw, fromRaw, outputs, checkSiblings }, options) 
   const existing = outputs.filter(output => fs.existsSync(output.file));
   for (const { file, format } of existing) {
     const content = fs.readFileSync(file, 'utf8').trim();
-    if (!content) throw failure('empty_transcript', `Empty transcript: ${file}. Review before retrying.`);
-    const captions = format === 'srt' || format === 'vtt';
-    const cues = captions ? content.split(/\r?\n\r?\n/).filter(block => block.includes('-->')) : [];
-    if (captions && (!cues.length || cues.some(cue =>
-      !/^(?:\d+:)?\d{2}:\d{2}[,.]\d{3} --> (?:\d+:)?\d{2}:\d{2}[,.]\d{3}.*\r?\n\S/m.test(cue)))) {
-      throw Object.assign(new Error(`Missing or invalid timed cues in ${file}. Preserve it and export to another directory.`),
-        { reason: 'invalid_captions' });
-    }
-    const labeled = value => /^(?:\*\*)?Speaker \d+(?:\.\d+)?:/m.test(value);
-    if (options.speakers && !(captions ? cues.every(labeled) : labeled(content))) {
+    if (!checkExportLabels(file, format, content, options.speakers)) {
       throw Object.assign(new Error(`Missing speaker labels in ${file}. Keep it and check the raw response before retranscribing.`),
         { reason: 'missing_speaker_labels', next: [command(['transcribe', '--dry-run', '--force', '--speakers', '--', input])] });
     }

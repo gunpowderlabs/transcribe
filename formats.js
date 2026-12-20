@@ -31,3 +31,36 @@ export function render(format, { formattedText, phrases }, speakers) {
   });
   return (vtt ? 'WEBVTT\n\n' : '') + cues.join('');
 }
+
+function cueTime(value, separator) {
+  const match = /^(?:(\d+):)?([0-5]\d):([0-5]\d)([,.])(\d{3})$/.exec(value);
+  if (!match || match[4] !== separator) return NaN;
+  return ((Number(match[1] ?? 0) * 60 + Number(match[2])) * 60 + Number(match[3])) * 1000 + Number(match[5]);
+}
+
+export function checkExportLabels(file, format, content, speakers) {
+  if (!content) throw failure('empty_transcript', `Empty transcript: ${file}. Review before retrying.`);
+  const known = /^(?:\*\*)?Speaker \d+(?:\.\d+)?:/m;
+  if (format === 'txt' || format === 'md') return !speakers || known.test(content);
+
+  const cues = content.split(/\r?\n\s*\r?\n/).filter(block => block.includes('-->'));
+  const separator = format === 'srt' ? ',' : '.';
+  let previous = -1;
+  let allLabeled = true;
+  for (const block of cues) {
+    const lines = block.split(/\r?\n/);
+    const index = lines.findIndex(line => line.includes('-->'));
+    const [from, arrow, to] = lines[index].trim().split(/\s+/);
+    const start = cueTime(from, separator);
+    const end = cueTime(to, separator);
+    const body = lines.slice(index + 1).join('\n').trim();
+    if (arrow !== '-->' || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)
+        || start < previous || end <= start || !body) {
+      throw failure('invalid_captions', `Invalid timed cues in ${file}. Preserve it and export to another directory.`);
+    }
+    previous = start;
+    if (!known.test(body) && !body.startsWith('Speaker unknown:')) allLabeled = false;
+  }
+  if (!cues.length) throw failure('invalid_captions', `Missing timed cues in ${file}.`);
+  return !speakers || (allLabeled && known.test(content));
+}
