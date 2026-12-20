@@ -178,83 +178,18 @@ describe('deriveOutputPath', () => {
   });
 });
 
-describe('loadCliEnv', () => {
-  test('loads .env from the CLI directory instead of the invocation cwd', () => {
-    const envKey = 'TRANSCRIBE_TEST_LOCAL_ENV';
-    const originalCwd = process.cwd();
-    const originalEnvValue = process.env[envKey];
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-env-test-'));
-    const cliDir = path.join(tmpDir, 'cli');
-    const invocationDir = path.join(tmpDir, 'invocation');
-
-    fs.mkdirSync(cliDir);
-    fs.mkdirSync(invocationDir);
-    fs.writeFileSync(path.join(cliDir, '.env'), `${envKey}=from-cli\n`);
-    fs.writeFileSync(path.join(invocationDir, '.env'), `${envKey}=from-cwd\n`);
-
-    try {
-      delete process.env[envKey];
-      process.chdir(invocationDir);
-
-      const result = loadCliEnv(cliDir, {
-        homeEnvPath: path.join(tmpDir, 'missing-home-env.local'),
-      });
-
-      expect(result.parsed).toEqual({ [envKey]: 'from-cli' });
-      expect(process.env[envKey]).toBe('from-cli');
-    } finally {
-      process.chdir(originalCwd);
-      if (originalEnvValue === undefined) {
-        delete process.env[envKey];
-      } else {
-        process.env[envKey] = originalEnvValue;
-      }
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  test('loads ~/.env.local-style values without overriding the project .env', () => {
-    const projectKey = 'TRANSCRIBE_TEST_PROJECT_PRECEDENCE';
-    const homeOnlyKey = 'TRANSCRIBE_TEST_HOME_ONLY';
-    const originalProjectEnvValue = process.env[projectKey];
-    const originalHomeEnvValue = process.env[homeOnlyKey];
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-home-env-test-'));
-    const cliDir = path.join(tmpDir, 'cli');
-    const homeEnvPath = path.join(tmpDir, '.env.local');
-
-    fs.mkdirSync(cliDir);
-    fs.writeFileSync(path.join(cliDir, '.env'), `${projectKey}=from-project\n`);
-    fs.writeFileSync(
-      homeEnvPath,
-      `${projectKey}=from-home\n${homeOnlyKey}=from-home\n`
-    );
-
-    try {
-      delete process.env[projectKey];
-      delete process.env[homeOnlyKey];
-
-      const result = loadCliEnv(cliDir, { homeEnvPath });
-
-      expect(result.parsed).toEqual({
-        [projectKey]: 'from-project',
-        [homeOnlyKey]: 'from-home',
-      });
-      expect(process.env[projectKey]).toBe('from-project');
-      expect(process.env[homeOnlyKey]).toBe('from-home');
-    } finally {
-      if (originalProjectEnvValue === undefined) {
-        delete process.env[projectKey];
-      } else {
-        process.env[projectKey] = originalProjectEnvValue;
-      }
-
-      if (originalHomeEnvValue === undefined) {
-        delete process.env[homeOnlyKey];
-      } else {
-        process.env[homeOnlyKey] = originalHomeEnvValue;
-      }
-
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
+test('the CLI .env supplies only supported settings without exporting secrets to child processes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-env-'));
+  const env = { TRANSCRIBE_PROVIDER: 'gateway' };
+  try {
+    fs.writeFileSync(path.join(dir, '.env'), [
+      'AI_GATEWAY_API_KEY=from-cli', 'UNRELATED=private', 'TRANSCRIBE_PROVIDER=old', 'TRANSCRIBE_LOG_DIR=logs',
+    ].join('\n'));
+    expect(loadCliEnv(dir, env)).toEqual({ keySource: 'CLI .env', secret: 'from-cli' });
+    expect(env).toEqual({ TRANSCRIBE_PROVIDER: 'gateway', TRANSCRIBE_LOG_DIR: 'logs' });
+    env.AI_GATEWAY_API_KEY = 'explicit';
+    expect(loadCliEnv(dir, env)).toEqual({ keySource: 'environment', secret: 'explicit' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

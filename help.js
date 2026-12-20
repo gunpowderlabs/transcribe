@@ -18,7 +18,7 @@ export const commands = {
     path: 'transcribe auth status',
     summary: 'Verify the Gateway key online without uploading audio.',
     usage: 'Usage: transcribe auth status [--profile name] [--json] [--help]\nVerify the active key with a read-only Gateway request. No audio is sent.',
-    resultSchema: { ok: true, status: 'ok', authenticated: true, keySource: 'string', profile: 'string?', account: 'string?', team: 'string?' },
+    resultSchema: { ok: true, status: 'ok', authenticated: true, keySource: 'string', profile: 'string?', account: 'string?', team: 'string?', warning: 'string?' },
   },
   'auth switch': {
     path: 'transcribe auth switch',

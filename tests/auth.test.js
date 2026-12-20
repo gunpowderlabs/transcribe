@@ -16,6 +16,7 @@ function cli(args, scenario = {}) {
       PATH: process.env.PATH, HOME: home, TRANSCRIBE_LOG_DIR: home,
       TEST_AUTH: JSON.stringify({ answers: [], ...scenario }),
       ...(scenario.envKey && { AI_GATEWAY_API_KEY: scenario.envKey }),
+      ...(scenario.noHome && { TRANSCRIBE_HOME_ENV: '0' }),
     },
   });
   const output = child.stdout + child.stderr;
@@ -46,6 +47,25 @@ test('a verified profile survives a new process and the index contains no key', 
   expect(cli(['auth', 'status'], { expected: 'do-not-print' })).toMatchObject({ profile: 'work', keySource: 'keyring' });
   expect(cli(['doctor'])).toMatchObject({ ok: true, profile: 'work' });
   expect(cli(['auth', 'login', '--profile', 'work'], { answers: ['manual'] }).reason).toBe('profile_exists');
+});
+
+test('legacy home credentials warn only when used and can be disabled', () => {
+  fs.writeFileSync(path.join(home, '.env.local'), 'AI_GATEWAY_API_KEY=do-not-print\nTRANSCRIBE_PROVIDER=old\n');
+  const expected = 'do-not-print';
+  const status = cli(['auth', 'status'], { expected });
+  expect(status.keySource).toBe('~/.env.local');
+  expect(status.warning).toContain('auth login');
+  const doctor = cli(['doctor']);
+  expect(doctor.ok).toBe(true);
+  expect(doctor.checks.find(item => item.name === 'credentials').status).toBe('warn');
+  expect(cli(['auth', 'status'], { noHome: true }).reason).toBe('missing_credentials');
+  expect(cli(['auth', 'status'], { envKey: 'shell', expected: 'shell' }).warning).toBeUndefined();
+  const file = path.join(home, 'old-key.wav');
+  expect(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '1', file]).status).toBe(0);
+  expect(cli([file], { expected }).results[0].warnings.join(' ')).toContain('~/.env.local');
+  expect(cli([file]).results[0].warnings).toEqual([]);
+  expect(manual('new').ok).toBe(true);
+  expect(cli(['auth', 'status'], { expected }).warning).toBeUndefined();
 });
 
 test('explicit profile beats the shell, shell beats a saved default, saved default beats dotenv', () => {

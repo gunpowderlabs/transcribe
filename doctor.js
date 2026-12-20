@@ -40,14 +40,14 @@ function checkLogs(dir) {
   return { name: 'logs', status: 'warn', message: 'Set TRANSCRIBE_LOG_DIR to a writable directory.' };
 }
 
-export async function doctor(logDir, { keySource, secret, profile }, signal) {
+export async function doctor(logDir, { keySource, secret, profile, warning }, signal) {
   const checks = await Promise.all(['node', 'ffmpeg', 'ffprobe'].map(name => checkTool(name, signal)));
   const provider = (process.env.TRANSCRIBE_PROVIDER || DEFAULT_PROVIDER).trim().toLowerCase();
   checks.push(provider === DEFAULT_PROVIDER
     ? { name: 'provider', status: 'pass', message: `Vercel AI Gateway · ${GATEWAY_MODEL}` }
     : { name: 'provider', status: 'fail', message: 'Unset TRANSCRIBE_PROVIDER or set it to gateway.' });
   checks.push(secret?.trim()
-    ? { name: 'credentials', status: 'pass', message: `Gateway key present in ${profile ? 'profile ' + profile : keySource}. Verify with transcribe auth status${profile ? ' --profile ' + profile : ''}.` }
+    ? { name: 'credentials', status: warning ? 'warn' : 'pass', message: warning ?? `Gateway key present in ${profile ? 'profile ' + profile : keySource}. Verify with transcribe auth status${profile ? ' --profile ' + profile : ''}.` }
     : { name: 'credentials', status: 'fail', message: 'Run transcribe auth login or set AI_GATEWAY_API_KEY for uploads.' });
   checks.push(checkLogs(logDir));
   const ok = checks.every(check => check.status !== 'fail');

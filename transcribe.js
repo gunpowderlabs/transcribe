@@ -101,14 +101,14 @@ async function main(args) {
     console.log(mode.json ? JSON.stringify(page) : page.usage);
     return;
   }
-  const { keySource } = loadCliEnv(root);
+  const config = loadCliEnv(root);
   if (diagnostic?.command.startsWith('auth ')) {
-    const { data, message } = await authCommand(diagnostic, keySource, signal);
+    const { data, message } = await authCommand(diagnostic, config, signal);
     console.log(mode.json ? JSON.stringify(data) : message);
     return;
   }
   if (diagnostic?.command === 'doctor') {
-    const selected = await credential(keySource, diagnostic.name);
+    const selected = await credential(config, diagnostic.name);
     const report = await doctor(logDirectory(), selected, signal);
     const print = report.ok ? console.log : receipt;
     if (mode.json) print(JSON.stringify(report));
@@ -134,18 +134,20 @@ async function main(args) {
     };
   }
   try {
-    await execute(options, spinner, keySource);
+    await execute(options, spinner, config);
   } finally {
     spinner?.stop();
   }
 }
 
-async function execute(options, spinner, keySource) {
+async function execute(options, spinner, config) {
   const jobs = await planJobs(options);
   signal.throwIfAborted();
-  let secret;
-  if (!options.dryRun && jobs.some(job => job.audio?.parts.some(part => !part.saved))) {
-    ({ secret } = await credential(keySource, options.profile));
+  const needsUpload = job => job.audio?.parts.some(part => !part.saved);
+  let secret, warning;
+  if (!options.dryRun && jobs.some(needsUpload)) {
+    ({ secret, warning } = await credential(config, options.profile));
+    if (warning && !options.json) console.error('Warning: ' + warning);
     if (!secret?.trim()) throw failure('missing_credentials', 'Missing Vercel AI Gateway API key. Run transcribe auth login or set AI_GATEWAY_API_KEY.');
   }
   prepareOutputs(jobs, options);
@@ -181,6 +183,7 @@ async function execute(options, spinner, keySource) {
     } else {
       if (!options.json) console.error(`${row.action}: ${row.files.join(', ')}`);
     }
+    if (warning && options.json && needsUpload(job)) row.warnings.unshift(warning);
     if (process.env.DEBUG_LOGS !== 'true') delete row.debug;
     if (logFile) {
       try {

@@ -42,7 +42,9 @@ For one recording, use `transcribe --profile work --speakers call.mp3`. An expli
 1. `AI_GATEWAY_API_KEY` exported in the process environment
 2. The selected profile
 3. `.env` beside the CLI
-4. `~/.env.local`
+4. `~/.env.local` as a deprecated fallback through v2
+
+When the home file supplies the key, Transcribe warns you. Run `transcribe auth login` to import it or export the key through your secret manager. Set `TRANSCRIBE_HOME_ENV=0` to disable the fallback now. Transcribe ignores all other settings in that file.
 
 | Command | Effect |
 | --- | --- |

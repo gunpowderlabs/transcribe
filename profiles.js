@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { failure } from './errors.js';
+import { configuredKey } from './lib.js';
 
 const dir = path.join(os.homedir(), '.config', 'transcribe');
 const profiles = path.join(dir, 'profiles');
@@ -110,9 +111,12 @@ export function activate(profile) {
   return changeSelection(profile, () => publish(active, profile, true));
 }
 
-export async function credential(keySource, name) {
-  const profile = !name && keySource === 'environment' ? null : getProfile(name);
-  if (!profile) return { keySource, secret: process.env.AI_GATEWAY_API_KEY };
+export async function credential(config, name) {
+  const profile = !name && config.keySource === 'environment' ? null : getProfile(name);
+  return profile ? savedCredential(profile) : configuredKey(config);
+}
+
+export async function savedCredential(profile) {
   const saved = await keyring(profile.id, entry => JSON.parse(entry.getPassword()));
   if (!saved?.secret) throw failure('missing_credentials', 'The saved key is missing from the OS credential store. Run transcribe auth login.');
   return { keySource: 'keyring', secret: saved.secret, profile: profile.name, managed: saved.managed };

@@ -1,5 +1,6 @@
 import { parseArgs as tokenize } from 'node:util';
-import { config as loadEnv } from 'dotenv';
+import fs from 'node:fs';
+import { parse } from 'dotenv';
 import os from 'os';
 import path from 'path';
 
@@ -120,23 +121,31 @@ export function logDirectory() {
   return path.join(state && path.isAbsolute(state) ? state : path.join(home, '.local', 'state'), 'transcribe', 'logs');
 }
 
-export function loadCliEnv(
-  cliDirectory,
-  { homeEnvPath = path.join(os.homedir(), '.env.local') } = {}
-) {
-  const inherited = process.env.AI_GATEWAY_API_KEY !== undefined;
-  const projectResult = loadEnv({ path: path.join(cliDirectory, '.env') });
-  const homeResult = loadEnv({ path: homeEnvPath });
+function readSettings(file) {
+  try {
+    return parse(fs.readFileSync(file));
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
+  }
+}
 
+export function loadCliEnv(cliDirectory, env = process.env) {
+  const local = readSettings(path.join(cliDirectory, '.env'));
+  for (const name of ['TRANSCRIBE_LOG_DIR', 'TRANSCRIBE_PROVIDER', 'DEBUG_LOGS']) {
+    if (local[name] !== undefined) env[name] ??= local[name];
+  }
+  if (env.AI_GATEWAY_API_KEY !== undefined) return { keySource: 'environment', secret: env.AI_GATEWAY_API_KEY };
+  if (local.AI_GATEWAY_API_KEY !== undefined) return { keySource: 'CLI .env', secret: local.AI_GATEWAY_API_KEY };
+  return { keySource: null };
+}
+
+export function configuredKey(config) {
+  if (config.keySource || process.env.TRANSCRIBE_HOME_ENV === '0') return config;
+  const secret = readSettings(path.join(os.homedir(), '.env.local')).AI_GATEWAY_API_KEY;
+  if (!secret) return config;
   return {
-    parsed: {
-      ...(homeResult.parsed || {}),
-      ...(projectResult.parsed || {}),
-    },
-    keySource: inherited ? 'environment'
-      : projectResult.parsed?.AI_GATEWAY_API_KEY !== undefined ? 'CLI .env'
-      : homeResult.parsed?.AI_GATEWAY_API_KEY !== undefined ? '~/.env.local' : null,
-    project: projectResult,
-    home: homeResult,
+    keySource: '~/.env.local', secret,
+    warning: 'Using AI_GATEWAY_API_KEY from ~/.env.local. Before v3, run transcribe auth login or export the key through your secret manager.',
   };
 }

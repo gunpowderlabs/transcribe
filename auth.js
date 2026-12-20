@@ -1,15 +1,20 @@
 import { failure } from './errors.js';
+import { configuredKey } from './lib.js';
 import { verifyGatewayKey } from './gateway.js';
-import { activate, credential, forget, getProfile, prepareProfile, profileNames, saveProfile, validName } from './profiles.js';
+import { activate, credential, forget, getProfile, prepareProfile, profileNames, savedCredential, saveProfile, validName } from './profiles.js';
 import { createGatewayKey, revokeGatewayKey, vercelAccount } from './vercel.js';
 
-function result({ keySource, profile, managed }) {
+function result({ keySource, profile, managed, warning }) {
   const data = { ok: true, status: 'ok', authenticated: true, keySource, profile };
   let message = `Authenticated with Vercel AI Gateway using ${profile ? 'profile ' + profile : 'AI_GATEWAY_API_KEY from ' + keySource}.`;
   if (managed) {
     data.account = managed.account;
     data.team = managed.team;
     message += `\nVercel account: ${data.account}\nBilling team: ${data.team}`;
+  }
+  if (warning) {
+    data.warning = warning;
+    message += '\n' + warning;
   }
   return { data, message };
 }
@@ -61,12 +66,13 @@ async function createProfile(profile, prompts, context) {
   return managed;
 }
 
-async function login(name, keySource, prompts, context) {
+async function login(name, config, prompts, context) {
+  const { keySource, secret: configured } = configuredKey(config);
   const choices = [
     { name: 'Sign in with Vercel and create a dedicated key', value: 'create' },
     { name: 'Enter a Gateway key privately', value: 'manual' },
   ];
-  if (process.env.AI_GATEWAY_API_KEY?.trim()) {
+  if (configured?.trim()) {
     choices.splice(1, 0, { name: `Save the configured key from ${keySource}`, value: 'import' });
   }
   if (profileNames().length) choices.push({ name: 'Use a saved profile', value: 'saved' });
@@ -81,7 +87,7 @@ async function login(name, keySource, prompts, context) {
   if (method === 'create') {
     managed = await createProfile(profile, prompts, context);
   } else {
-    const secret = method === 'import' ? process.env.AI_GATEWAY_API_KEY
+    const secret = method === 'import' ? configured
       : (await prompts.password({ message: 'Gateway API key', mask: '*' }, context)).trim();
     await verifyGatewayKey(secret, context.signal);
     await saveProfile(profile, secret);
@@ -99,16 +105,14 @@ async function login(name, keySource, prompts, context) {
 
 async function selectProfile(profile, managed, keySource) {
   await activate(profile);
-  const report = result({ keySource: 'keyring', profile: profile.name, managed });
-  if (keySource === 'environment') {
-    report.data.warning = `AI_GATEWAY_API_KEY takes precedence. Use --profile ${profile.name} to select this key explicitly.`;
-    report.message += '\n' + report.data.warning;
-  }
-  return report;
+  const warning = keySource === 'environment'
+    ? `AI_GATEWAY_API_KEY takes precedence. Use --profile ${profile.name} to select this key explicitly.`
+    : undefined;
+  return result({ keySource: 'keyring', profile: profile.name, managed, warning });
 }
 
 async function revoke(profile, prompts, context) {
-  const { managed } = await credential(null, profile.name);
+  const { managed } = await savedCredential(profile);
   if (!managed) throw failure('unmanaged_key', 'Only keys created by transcribe can be revoked here. Use auth logout for local removal.');
   const { username, teams } = await vercelAccount(context.signal);
   const team = teams.find(item => item.id === managed.teamId);
@@ -149,7 +153,7 @@ async function manage(command, name, keySource, prompts, context) {
   const profile = getProfile(name);
   if (command === 'auth revoke') return revoke(profile, prompts, context);
   if (command === 'auth switch') {
-    const selected = await credential(keySource, name);
+    const selected = await savedCredential(profile);
     await verifyGatewayKey(selected.secret, context.signal);
     return selectProfile(profile, selected.managed, keySource);
   }
@@ -163,9 +167,9 @@ async function manage(command, name, keySource, prompts, context) {
   };
 }
 
-export async function authCommand({ command, name }, keySource, signal) {
+export async function authCommand({ command, name }, config, signal) {
   if (command === 'auth status') {
-    const selected = await credential(keySource, name);
+    const selected = await credential(config, name);
     await verifyGatewayKey(selected.secret, signal);
     return result(selected);
   }
@@ -175,8 +179,8 @@ export async function authCommand({ command, name }, keySource, signal) {
   const prompts = await import('@inquirer/prompts');
   const context = { output: process.stderr, signal };
   try {
-    if (command === 'auth login') return await login(name, keySource, prompts, context);
-    return await manage(command, name, keySource, prompts, context);
+    if (command === 'auth login') return await login(name, config, prompts, context);
+    return await manage(command, name, config.keySource, prompts, context);
   } catch (error) {
     if (error.name === 'ExitPromptError' || error.name === 'AbortPromptError' || error.reason === 'canceled') {
       if (!signal.aborted) process.exitCode = 130;
