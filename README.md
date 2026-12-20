@@ -104,3 +104,5 @@ MIT
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
+
+The CLI checks every input and output path before uploading. If recordings share a destination, rename one of them. Empty transcripts need review. Each file is published only after the write finishes. Each run logs one JSON record per input.

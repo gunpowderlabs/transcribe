@@ -214,3 +214,27 @@ test('warns about missing word timestamps and forwards provider warnings', () =>
   expect(result.stdout + result.stderr).toContain('word timestamps');
   expect(result.stdout + result.stderr).toContain('Check input');
 });
+
+test('rejects output collisions before transcribing the batch', () => {
+  const paths = [recording('same.mp3'), recording('same.wav')];
+  const result = runCli(paths, gateway());
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('collision');
+  expect(fs.existsSync(path.join(tmpDir, 'same.txt'))).toBe(false);
+});
+
+test('does not skip empty text or overwrite raw files without text', () => {
+  fs.writeFileSync(path.join(tmpDir, 'zero.txt'), '  ');
+  expect(runCli([recording('zero.mp3')], gateway()).status).toBe(1);
+  const raw = path.join(tmpDir, 'old.transcript.raw.json');
+  fs.writeFileSync(raw, 'invalid');
+  expect(runCli([recording('old.mp3')], gateway()).status).toBe(1);
+  expect(fs.readFileSync(raw, 'utf8')).toBe('invalid');
+});
+
+test('detects ambiguous transcript ownership across separate runs', () => {
+  expect(runCli([recording('twins.wav')], gateway()).status).toBe(0);
+  const result = runCli([recording('twins.mp3')], gateway());
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('collision');
+});

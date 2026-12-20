@@ -1,518 +1,86 @@
 #!/usr/bin/env node
 
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-import { glob } from 'glob';
-import util from 'util';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
-import cliProgress from 'cli-progress';
-import { transcribeWithGateway } from './gateway.js';
-import {
-  deriveOutputPath,
-  loadCliEnv,
-  normalizeProvider,
-  parseArgs,
-} from './lib.js';
+import { loadCliEnv, normalizeProvider, parseArgs } from './lib.js';
+import { planJobs, runJob } from './jobs.js';
 
-// Get the directory name
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-loadCliEnv(__dirname);
-const PACKAGE_JSON = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
-const VERSION = PACKAGE_JSON.version;
+const root = path.dirname(fileURLToPath(import.meta.url));
+loadCliEnv(root);
 
-// Create logs directory if it doesn't exist
-const LOGS_DIR = process.env.TRANSCRIBE_LOG_DIR
-  ? path.resolve(process.env.TRANSCRIBE_LOG_DIR)
-  : path.join(__dirname, 'logs');
-if (!fs.existsSync(LOGS_DIR)) {
-  fs.mkdirSync(LOGS_DIR, { recursive: true });
+const usage = `Usage: transcribe [options] recording.mp3 "calls/*.mp3"
+  --provider gateway    Use Microsoft MAI-Transcribe-2.5 (default)
+  --speakers            Enable speaker diarization
+  --raw-json            Save the response with word timestamps (default)
+  --no-raw-json         Save only the text transcript
+  --keyterm <phrase>    Supply a vocabulary hint (repeatable)
+  --version             Print the CLI version`;
+
+function report(rows, logFile, seconds) {
+  const table = new Table({ head: ['File', 'Status', 'Minutes', 'Cost', 'Model'] });
+  let total = 0;
+  let duration = 0;
+  for (const row of rows) {
+    total += row.cost;
+    duration += row.duration;
+    table.push([path.basename(row.input), row.action, (row.duration / 60).toFixed(2),
+      '$' + row.cost.toFixed(4), row.model ?? '-']);
+  }
+  console.log(table.toString());
+  console.log(`${rows.length} files, ${(duration / 60).toFixed(2)} minutes, $${total.toFixed(4)} estimated, ${seconds.toFixed(1)}s`);
+  console.log(`Log: ${logFile}`);
 }
 
-// Set up log file
-const LOG_FILE = path.join(LOGS_DIR, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
-
-// Create a write stream to the log file
-const logStream = fs.createWriteStream(LOG_FILE, { flags: 'a' });
-
-// CLI spinner for showing progress
-const spinner = ora({
-  text: 'Starting transcription...',
-  color: 'blue',
-  spinner: 'dots'
-});
-
-// Progress bar for batch processing
-const multibar = new cliProgress.MultiBar({
-  clearOnComplete: false,
-  hideCursor: true,
-  format: ' {bar} | {filename} | {percentage}% | {value}/{total} seconds'
-}, cliProgress.Presets.shades_grey);
-
-// Status object for the CLI
-const cliStatus = {
-  isProcessing: false,
-  currentFile: null,
-  progressBar: null,
-  filesProcessed: 0,
-  totalFiles: 0,
-  totalCost: 0,
-  fileResults: []
-};
-
-// Enhanced logger that writes to both console and file with timestamps and colors
-const logger = {
-  // File logging only
-  fileLog: function(message) {
-    const timestamp = new Date().toISOString();
-    const logMessage = `[${timestamp}] ${message}`;
-    logStream.write(logMessage + '\n');
-  },
-  
-  // Both console and file
-  log: function(...args) {
-    const timestamp = new Date().toISOString();
-    const message = util.format(...args);
-    const logMessage = `[${timestamp}] ${message}`;
-    
-    // If we're currently processing a file, use the spinner
-    if (cliStatus.isProcessing) {
-      spinner.text = message;
-    } else {
-      console.log(chalk.blue(message));
-    }
-    
-    // Write to file
-    logStream.write(logMessage + '\n');
-  },
-  
-  // Success message (green)
-  success: function(...args) {
-    const timestamp = new Date().toISOString();
-    const message = util.format(...args);
-    const logMessage = `[${timestamp}] SUCCESS: ${message}`;
-    
-    if (!cliStatus.isProcessing) {
-      console.log(chalk.green(message));
-    }
-    
-    // Write to file
-    logStream.write(logMessage + '\n');
-  },
-  
-  // Information message (cyan)
-  info: function(...args) {
-    const timestamp = new Date().toISOString();
-    const message = util.format(...args);
-    const logMessage = `[${timestamp}] INFO: ${message}`;
-    
-    if (!cliStatus.isProcessing) {
-      console.log(chalk.cyan(message));
-    }
-    
-    // Write to file
-    logStream.write(logMessage + '\n');
-  },
-  
-  // Warning message (yellow)
-  warn: function(...args) {
-    const timestamp = new Date().toISOString();
-    const message = util.format(...args);
-    const logMessage = `[${timestamp}] WARNING: ${message}`;
-    
-    // Always show warnings
-    spinner.stop();
-    console.log(chalk.yellow('⚠️  ' + message));
-    if (cliStatus.isProcessing) {
-      spinner.start();
-    }
-    
-    // Write to file
-    logStream.write(logMessage + '\n');
-  },
-  
-  // Error message (red)
-  error: function(...args) {
-    const timestamp = new Date().toISOString();
-    const message = util.format(...args);
-    const logMessage = `[${timestamp}] ERROR: ${message}`;
-    
-    // Always show errors
-    spinner.stop();
-    console.error(chalk.red('❌ ' + message));
-    if (cliStatus.isProcessing) {
-      spinner.start();
-    }
-    
-    // Write to file
-    logStream.write(logMessage + '\n');
-  }
-};
-
-const providerName = 'Vercel AI Gateway';
-
-const transcribeFile = async (inputFilePath, options = {}) => {
-  // Set status for UI updates
-  cliStatus.isProcessing = true;
-  cliStatus.currentFile = path.basename(inputFilePath);
-
-  // Check if transcript already exists
-  const outputPath = deriveOutputPath(inputFilePath);
-  if (fs.existsSync(outputPath)) {
-    // Skip file if transcript already exists
-    spinner.info(chalk.cyan(`Skipped: ${cliStatus.currentFile} (transcript already exists)`));
-    logger.fileLog(`Skipped transcription of ${inputFilePath} - transcript already exists at ${outputPath}`);
-    cliStatus.isProcessing = false;
-    cliStatus.filesProcessed++;
-    
-    // Try to get the file stats to add to the summary if available
-    try {
-      const fileStats = fs.statSync(inputFilePath);
-      const fileSizeMB = (fileStats.size / (1024 * 1024)).toFixed(2);
-      const transcriptContent = fs.readFileSync(outputPath, 'utf8');
-      
-      // Add to results with estimated values
-      cliStatus.fileResults.push({
-        file: inputFilePath,
-        filename: path.basename(inputFilePath),
-        provider: providerName,
-        cost: 0, // No cost since we're skipping
-        duration: 0, // We don't know without processing
-        model: 'skipped',
-        fileSize: fileSizeMB,
-        charactersGenerated: transcriptContent.length,
-        skipped: true
-      });
-    } catch (err) {
-      logger.fileLog(`Error getting file stats for skipped file ${inputFilePath}: ${err.message}`);
-    }
-    
-    return true;
-  }
-  
-  // Start the spinner
-  spinner.text = `Processing: ${cliStatus.currentFile}`;
-  spinner.start();
-  
-  // Log to file only
-  logger.fileLog(`Processing: ${inputFilePath}`);
-
-  try {
-    // Read the file and get its stats
-    spinner.text = `Reading file stats: ${cliStatus.currentFile}`;
-    const fileStats = fs.statSync(inputFilePath);
-    const fileSizeMB = (fileStats.size / (1024 * 1024)).toFixed(2);
-    
-    // Update spinner with file size info
-    spinner.text = `Sending ${fileSizeMB} MB to ${providerName} API: ${cliStatus.currentFile}`;
-
-    if (options.speakers) {
-      spinner.text = `Sending ${fileSizeMB} MB to ${providerName} API with speaker diarization: ${cliStatus.currentFile}`;
-    }
-
-    const transcriptionResult = await transcribeWithGateway(inputFilePath, options, process.env.AI_GATEWAY_API_KEY);
-    const { costInfo, duration, formattedText } = transcriptionResult;
-    
-    for (const warning of transcriptionResult.warnings) logger.warn(warning);
-    if (options.rawJson) {
-      const rawPath = outputPath.replace(/\.txt$/, '.transcript.raw.json');
-      fs.writeFileSync(rawPath, JSON.stringify(transcriptionResult.rawResponse, null, 2) + '\n', { mode: 0o600 });
-      logger.fileLog(`Raw transcript saved to: ${rawPath}`);
-    }
-    fs.writeFileSync(outputPath, formattedText);
-
-    // Store result in CLI status for batch summary
-    cliStatus.fileResults.push({
-      file: inputFilePath,
-      filename: path.basename(inputFilePath),
-      provider: providerName,
-      cost: costInfo.estimatedCost,
-      duration,
-      model: costInfo.model,
-      fileSize: fileSizeMB,
-      charactersGenerated: formattedText.length,
-      speakers: options.speakers
-    });
-    cliStatus.totalCost += costInfo.estimatedCost;
-    cliStatus.filesProcessed++;
-    
-    // Create a success message that indicates if speaker diarization was used
-    const speakerInfo = options.speakers ? ' with speaker diarization' : '';
-    
-    // Update spinner with success message
-    spinner.succeed(chalk.green(`Processed via ${providerName}${speakerInfo}: ${cliStatus.currentFile} (${(duration / 60).toFixed(2)} min, $${costInfo.estimatedCost.toFixed(4)})`));
-    
-    // If speakers flag is set, inform user to run assign-speakers tool
-    if (options.speakers) {
-      console.log(chalk.yellow(`  → To assign speaker names, run: assign-speakers "${outputPath}"`));
-      logger.fileLog(`Speaker diarization complete via ${providerName}. Run 'assign-speakers "${outputPath}"' to assign speaker names.`);
-    }
-    cliStatus.isProcessing = false;
-    
-    // Log detailed info to file
-    logger.fileLog(`Transcription complete for ${inputFilePath}`);
-    logger.fileLog(`Provider: ${providerName}`);
-    logger.fileLog(`Duration: ${duration.toFixed(2)} seconds (${(duration / 60).toFixed(2)} minutes)`);
-    logger.fileLog(`Model: ${costInfo.model}`);
-    logger.fileLog(`Speaker Diarization: ${options.speakers ? 'Enabled' : 'Disabled'}`);
-    logger.fileLog(`Cost: $${costInfo.estimatedCost.toFixed(4)} ($${costInfo.pricePerMinute.toFixed(4)}/minute)`);
-    logger.fileLog(`File size: ${fileSizeMB} MB`);
-    logger.fileLog(`Transcript saved to: ${outputPath} (${formattedText.length} characters)`);
-    
-    // Include full metadata in debug logs
-    if (process.env.DEBUG_LOGS === 'true') {
-      logger.fileLog(`Full Metadata: ${JSON.stringify(transcriptionResult.debugMetadata, null, 2)}`);
-    }
-    
-    return true;
-  } catch (err) {
-    spinner.fail(chalk.red(`Failed: ${cliStatus.currentFile}`));
-    logger.error(`Error during transcription of ${inputFilePath}:`, err);
-    cliStatus.isProcessing = false;
-    return false;
-  }
-};
-
-function printUsage() {
-  console.log('\n' + chalk.yellow('Usage: node transcribe.js [options] "*.mp3"'));
-  console.log(chalk.yellow('Options:'));
-  console.log(chalk.yellow('  --provider gateway    Use MAI-Transcribe-2.5 (default)'));
-  console.log(chalk.yellow('  --speakers    Enable speaker diarization'));
-  console.log(chalk.yellow('  --raw-json    Save the Gateway response with word timestamps (default)'));
-  console.log(chalk.yellow('  --no-raw-json Save only the text transcript'));
-  console.log(chalk.yellow('  --keyterm     Bias Gateway transcription toward a word or phrase (repeatable)'));
-  console.log(chalk.yellow('  --version     Print the CLI version'));
-}
-
-// Main function to process files
-const processFiles = async () => {
-  // Parse command line arguments
-  let options;
-
-  try {
-    options = parseArgs(process.argv.slice(2));
-  } catch (err) {
-    logger.error(err.message);
-    printUsage();
-    logStream.end();
-    process.exit(1);
-  }
-
-  const hasProviderFlag = process.argv.slice(2).some((arg) =>
-    arg === '--provider' || arg.startsWith('--provider=')
-  );
-
-  if (!hasProviderFlag && process.env.TRANSCRIBE_PROVIDER) {
-    try {
-      options.provider = normalizeProvider(process.env.TRANSCRIBE_PROVIDER);
-    } catch (err) {
-      logger.error(err.message);
-      logStream.end();
-      process.exit(1);
-    }
-  }
-
+async function main(args) {
+  const options = parseArgs(args);
   if (options.version) {
-    console.log(VERSION);
-    logStream.end();
+    console.log(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version);
     return;
   }
-
-  ensureGitignore();
-
-  // Clear the screen for a clean UI
-  process.stdout.write('\x1Bc');
-  
-  // Display a fancy header
-  console.log(chalk.bold.blue(`\n📝 TRANSCRIPTION CLI (${providerName}) 📝`));
-  console.log(chalk.blue('─'.repeat(50)));
-  
-  // Log startup info
-  logger.info(`${providerName} Transcription Started`);
-  logger.fileLog(`Logging to file: ${LOG_FILE}`);
-  
-  if (options.filePatterns.length === 0) {
-    logger.error("Please provide at least one file path or pattern as an argument");
-    printUsage();
-    process.exit(1);
+  if (!args.some(arg => arg === '--provider' || arg.startsWith('--provider='))) {
+    normalizeProvider(process.env.TRANSCRIBE_PROVIDER);
+  }
+  if (!options.filePatterns.length) throw new Error('Please provide at least one file path or pattern');
+  console.log(chalk.blue('TRANSCRIPTION CLI (Vercel AI Gateway)'));
+  const jobs = await planJobs(options);
+  if (jobs.some(job => job.action === 'transcribe') && !process.env.AI_GATEWAY_API_KEY) {
+    throw new Error('Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY.');
   }
 
-  // Log options being used
-  logger.info(`Provider: ${providerName}`);
-  if (options.speakers) logger.info('Speaker diarization enabled');
-  
-  logger.info(`Processing patterns: ${options.filePatterns.join(', ')}`);
-
-  // Expand all glob patterns into file paths
-  spinner.start('Finding files to process...');
-  let filesToProcess = [];
-  
-  for (const pattern of options.filePatterns) {
-    // If it's a direct file path that exists, add it
-    if (fs.existsSync(pattern) && fs.statSync(pattern).isFile()) {
-      filesToProcess.push(pattern);
-      spinner.text = `Found ${filesToProcess.length} files to process...`;
-    } 
-    // Otherwise treat it as a glob pattern
-    else {
-      const matches = await glob(pattern);
-      logger.fileLog(`Pattern '${pattern}' matched ${matches.length} files`);
-      filesToProcess = filesToProcess.concat(matches);
-      spinner.text = `Found ${filesToProcess.length} files to process...`;
-    }
-  }
-  
-  if (filesToProcess.length === 0) {
-    spinner.fail(chalk.red("No matching files found for the provided patterns"));
-    process.exit(1);
-  }
-
-  const hasFilesToTranscribe = filesToProcess.some((file) =>
-    !fs.existsSync(deriveOutputPath(file))
-  );
-
-  if (hasFilesToTranscribe && !process.env.AI_GATEWAY_API_KEY) {
-    logger.error('Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY in ~/.env.local or your environment.');
-    process.exit(1);
-  }
-  
-  // Initialize CLI status
-  cliStatus.totalFiles = filesToProcess.length;
-  
-  // Success message about files found
-  spinner.succeed(chalk.green(`Found ${filesToProcess.length} files to process`));
-  
-  // Process each file
-  const startTime = Date.now();
-  
-  // Process files in sequence
-  for (const file of filesToProcess) {
+  const start = Date.now();
+  const dir = process.env.TRANSCRIBE_LOG_DIR || path.join(root, 'logs');
+  const logFile = path.resolve(dir, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.log`);
+  fs.mkdirSync(dir, { recursive: true });
+  const rows = [];
+  const spinner = ora();
+  for (const job of jobs) {
+    spinner.start(`${job.action}: ${job.input}`);
+    let row;
     try {
-      await transcribeFile(file, options);
-    } catch (err) {
-      logger.error(`Unexpected error processing ${file}: ${err}`);
+      row = await runJob(job, options);
+      spinner.succeed(`${row.action}: ${row.files.join(', ')}`);
+      for (const message of row.warnings) console.warn(chalk.yellow(`Warning: ${message}`));
+      if (options.speakers && row.action !== 'skip') {
+        console.log(`To assign speaker names, run: assign-speakers "${job.text}"`);
+      }
+    } catch (error) {
+      spinner.fail(`${job.input}: ${error.message}`);
+      row = { input: job.input, action: 'failed', error: error.message, files: [], duration: 0, cost: 0 };
+      process.exitCode = 1;
     }
+    if (process.env.DEBUG_LOGS !== 'true') delete row.debug;
+    rows.push(row);
+    fs.appendFileSync(logFile, JSON.stringify({ time: new Date(), ...row }) + '\n', { mode: 0o600 });
   }
-  
-  const processingDuration = (Date.now() - startTime) / 1000;
-  
-  // Calculate total duration
-  const totalDuration = cliStatus.fileResults.reduce((sum, result) => sum + result.duration, 0);
-  
-  // Clear the space for summary
-  console.log('\n\n');
-  
-  // Create a summary table
-  const summaryTable = new Table({
-    head: [
-      chalk.blue.bold('Summary Metric'), 
-      chalk.blue.bold('Value')
-    ],
-    style: { head: [], border: [] }
-  });
-  
-  // Add rows to the summary table
-  summaryTable.push(
-    ['Files Processed', `${chalk.green(cliStatus.filesProcessed)} of ${cliStatus.totalFiles}`],
-    ['Provider', `${chalk.cyan(providerName)}`],
-    ['Total Audio Duration', `${chalk.yellow((totalDuration / 60).toFixed(2))} minutes`],
-    ['Total Processing Time', `${chalk.yellow(processingDuration.toFixed(2))} seconds`],
-    ['Total Estimated Cost', `${chalk.green('$' + cliStatus.totalCost.toFixed(4))}`],
-    ['Log File', `${chalk.cyan(LOG_FILE)}`]
-  );
-  
-  // Print the summary table with a title
-  console.log(chalk.bold.blue('\n📊 TRANSCRIPTION SUMMARY 📊'));
-  console.log(summaryTable.toString());
-  
-  // Create a table for file details if there are results
-  if (cliStatus.fileResults.length > 0) {
-    console.log(chalk.bold.blue('\n📋 FILE BREAKDOWN 📋'));
-    
-    const fileTable = new Table({
-      head: [
-        chalk.blue.bold('File'), 
-        chalk.blue.bold('Status'),
-        chalk.blue.bold('Provider'),
-        chalk.blue.bold('Duration (min)'), 
-        chalk.blue.bold('Cost'), 
-        chalk.blue.bold('Size (MB)'),
-        chalk.blue.bold('Model'),
-        chalk.blue.bold('Speakers')
-      ],
-      style: { head: [], border: [] },
-      colWidths: [30, 10, 12, 15, 15, 12, 18, 10]
-    });
-    
-    // Sort by cost (most expensive first)
-    cliStatus.fileResults.sort((a, b) => b.cost - a.cost);
-    
-    // Add rows for each file
-    cliStatus.fileResults.forEach(result => {
-      const status = result.skipped ? chalk.cyan('Skipped') : chalk.green('Processed');
-      const duration = result.skipped ? '-' : chalk.yellow((result.duration / 60).toFixed(2));
-      const cost = result.skipped ? '$0.0000' : chalk.green('$' + result.cost.toFixed(4));
-      const speakers = result.skipped ? '-' : (result.speakers ? chalk.green('Yes') : chalk.yellow('No'));
-      
-      fileTable.push([
-        chalk.white(result.filename),
-        status,
-        chalk.cyan(result.provider),
-        duration,
-        cost,
-        chalk.cyan(result.fileSize),
-        chalk.magenta(result.model),
-        speakers
-      ]);
-    });
-    
-    // Print the file table
-    console.log(fileTable.toString());
-  }
-  
-  // Final success message
-  if (cliStatus.filesProcessed < cliStatus.totalFiles) {
-    console.log('\n' + chalk.red.bold('Transcription failed for one or more files.'));
-    process.exitCode = 1;
-  } else {
-    console.log('\n' + chalk.green.bold('✨ Transcription complete! ✨'));
-  }
-  console.log(chalk.blue('─'.repeat(50)) + '\n');
-  
-  // Log to file for record keeping
-  logger.fileLog(`\n===== Transcription Summary =====`);
-  logger.fileLog(`Files processed: ${cliStatus.filesProcessed} of ${cliStatus.totalFiles}`);
-  logger.fileLog(`Total audio duration: ${(totalDuration / 60).toFixed(2)} minutes`);
-  logger.fileLog(`Total processing time: ${processingDuration.toFixed(2)} seconds`);
-  logger.fileLog(`Total estimated cost: $${cliStatus.totalCost.toFixed(4)}`);
-  
-  // Close the log stream
-  logStream.end();
-};
-
-function ensureGitignore() {
-  // Create .gitignore if it doesn't exist
-  const GITIGNORE_PATH = path.join(__dirname, '.gitignore');
-  if (!fs.existsSync(GITIGNORE_PATH)) {
-    fs.writeFileSync(GITIGNORE_PATH, 'node_modules/\n.env\nlogs/\n');
-    console.log('Created .gitignore file');
-  } else {
-    // Append logs/ to .gitignore if not already present
-    const gitignoreContent = fs.readFileSync(GITIGNORE_PATH, 'utf8');
-    if (!gitignoreContent.includes('logs/')) {
-      fs.appendFileSync(GITIGNORE_PATH, 'logs/\n');
-      console.log('Added logs/ to .gitignore file');
-    }
-  }
+  report(rows, logFile, (Date.now() - start) / 1000);
 }
 
-// Handle process termination to ensure logs are written
-process.on('exit', () => {
-  logStream.end();
+main(process.argv.slice(2)).catch(error => {
+  console.error(error.message);
+  console.log(usage);
+  process.exitCode = 1;
 });
-
-// Run the main function
-processFiles();
