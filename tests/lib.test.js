@@ -119,11 +119,18 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['--provider', 'other'])).toThrow('Unsupported provider');
   });
 
-  test('unknown flags are passed through as patterns (current behavior)', () => {
-    expect(parseArgs(['--unknown', 'a.mp3'])).toEqual({
-      ...DEFAULT_PARSED_ARGS,
-      filePatterns: ['--unknown', 'a.mp3'],
-    });
+  test('rejects unknown options and suggests a close spelling', () => {
+    expect(() => parseArgs(['--spekaers', 'a.mp3'])).toThrow('Did you mean --speakers');
+    expect(() => parseArgs(['--unknown'])).toThrow('Unknown option');
+    expect(() => parseArgs(['--constructor'])).toThrow('Unknown option');
+  });
+
+  test('supports inline values, aliases and literal filenames', () => {
+    expect(parseArgs(['--format=md,srt', '--keyterm=one=two', '--speakers=false', '--', '--help']))
+      .toMatchObject({ formats: ['md', 'srt'], keyterms: ['one=two'], speakers: false, filePatterns: ['--help'] });
+    expect(parseArgs(['-v']).version).toBe(true);
+    expect(() => parseArgs(['--raw-json=maybe'])).toThrow();
+    expect(() => parseArgs(['--output-dir', '--force'])).toThrow();
   });
 });
 

@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
-import { loadCliEnv, normalizeProvider, parseArgs } from './lib.js';
+import { loadCliEnv, outputMode, parseArgs } from './lib.js';
 import { planJobs, previewJob, runJob } from './jobs.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-loadCliEnv(root);
+
 
 const usage = `Usage: transcribe [options] recording.mp3 "calls/*.mp3"
   --provider gateway    Use Microsoft MAI-Transcribe-2.5 (default)
@@ -55,18 +55,16 @@ function report(rows, logFile, seconds, options) {
 }
 
 async function main(args) {
-  if (args.includes('--help') || args.includes('-h')) {
-    console.log(args.includes('--json') ? JSON.stringify({ usage }) : usage);
+  if (outputMode(args).help) {
+    console.log(outputMode(args).json ? JSON.stringify({ usage }) : usage);
     return;
   }
-  const options = parseArgs(args);
+  loadCliEnv(root);
+  const options = parseArgs(args, process.env.TRANSCRIBE_PROVIDER);
   if (options.version) {
     const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     console.log(options.json ? JSON.stringify({ version }) : version);
     return;
-  }
-  if (!args.some(arg => arg === '--provider' || arg.startsWith('--provider='))) {
-    normalizeProvider(process.env.TRANSCRIBE_PROVIDER);
   }
   if (!options.filePatterns.length) throw new Error('Please provide at least one file path or pattern');
   if (!options.json) console.log(chalk.blue('TRANSCRIPTION CLI (Vercel AI Gateway)'));
@@ -127,7 +125,7 @@ async function main(args) {
 }
 
 main(process.argv.slice(2)).catch(error => {
-  if (process.argv.slice(2).includes('--json')) {
+  if (outputMode(process.argv.slice(2)).json) {
     console.log(JSON.stringify({ ok: false, error: error.message, results: [], totalCost: null }));
   } else {
     console.error(error.message);

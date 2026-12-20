@@ -1,3 +1,4 @@
+import { parseArgs as tokenize } from 'node:util';
 import { config as loadEnv } from 'dotenv';
 import os from 'os';
 import path from 'path';
@@ -7,70 +8,77 @@ export function normalizeProvider(provider) {
   const normalized = String(provider || DEFAULT_PROVIDER).trim().toLowerCase();
 
   if (normalized !== DEFAULT_PROVIDER) {
-    throw new Error(`Unsupported provider "${provider}". Use "gateway" for MAI-Transcribe-2.5.`);
+    throw usageError(`Unsupported provider "${provider}". Use "gateway" for MAI-Transcribe-2.5.`);
   }
   return normalized;
 }
 
-export function parseArgs(args) {
-  const options = {
-    speakers: false,
-    rawJson: true,
-    version: false,
-    provider: DEFAULT_PROVIDER,
-    filePatterns: [],
-  };
+export const options = {
+  provider: { type: 'string', values: ['gateway'], default: 'gateway', description: 'Use Microsoft MAI-Transcribe-2.5' },
+  speakers: { type: 'boolean', default: false, description: 'Label speaker turns' },
+  'raw-json': { type: 'boolean', default: true, description: 'Save the response with word timestamps' },
+  'no-raw-json': { type: 'boolean', description: 'Skip saving the raw response' },
+  keyterm: { type: 'string', multiple: true, hint: 'phrase', description: 'Supply a vocabulary hint' },
+  format: { type: 'string', multiple: true, hint: 'list', values: ['txt', 'md', 'srt', 'vtt'], default: ['txt'], description: 'Select comma-separated export formats' },
+  json: { type: 'boolean', description: 'Print one JSON report' },
+  'dry-run': { type: 'boolean', description: 'Preview uploads, local work and cost without writes' },
+  force: { type: 'boolean', description: 'Replace outputs. Media inputs incur a new request' },
+  'output-dir': { type: 'string', hint: 'dir', description: 'Write transcripts to this directory' },
+  version: { type: 'boolean', short: 'v', description: 'Print the CLI version' },
+  help: { type: 'boolean', short: 'h', description: 'Show usage' },
+};
 
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index];
-
-    if (arg === '--speakers') {
-      options.speakers = true;
-    } else if (arg === '--raw-json' || arg === '--no-raw-json') {
-      options.rawJson = arg === '--raw-json';
-    } else if (arg === '--keyterm') {
-      const term = args[++index]?.trim();
-      if (!term || term.startsWith('--')) {
-        throw new Error('--keyterm requires a word or phrase.');
-      }
-      (options.keyterms ??= []).push(term);
-    } else if (arg === '--format') {
-      const formats = (args[++index] ?? '').split(',');
-      if (formats.some(value => !['txt', 'md', 'srt', 'vtt'].includes(value))) {
-        throw new Error('--format expects txt, md, srt or vtt.');
-      }
-      options.formats = [...new Set([...(options.formats ?? []), ...formats])];
-    } else if (arg === '--json') {
-      options.json = true;
-    } else if (arg === '--dry-run') {
-      options.dryRun = true;
-    } else if (arg === '--force') {
-      options.force = true;
-    } else if (arg === '--output-dir') {
-      const dir = args[++index];
-      if (!dir || dir.startsWith('--')) throw new Error('--output-dir requires a directory.');
-      options.outputDir = path.resolve(dir);
-    } else if (arg === '--version') {
-      options.version = true;
-    } else if (arg === '--provider') {
-      const provider = args[index + 1];
-      if (!provider || provider.startsWith('--')) {
-        throw new Error('--provider requires a value: "gateway".');
-      }
-      options.provider = normalizeProvider(provider);
-      index++;
-    } else if (arg.startsWith('--provider=')) {
-      const provider = arg.slice('--provider='.length);
-      if (!provider) {
-        throw new Error('--provider requires a value: "gateway".');
-      }
-      options.provider = normalizeProvider(provider);
-    } else {
-      options.filePatterns.push(arg);
+function distance(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return Infinity;
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 0; i < a.length; i++) {
+    const row = [i + 1];
+    for (let j = 0; j < b.length; j++) {
+      row.push(Math.min(row[j] + 1, previous[j + 1] + 1, previous[j] + Number(a[i] !== b[j])));
     }
+    previous = row;
   }
+  return previous[b.length];
+}
 
-  return options;
+function usageError(message, reason = 'invalid_option') {
+  return Object.assign(new Error(message), { reason, usage: true });
+}
+
+export function parseArgs(args, provider) {
+  const { tokens, positionals } = tokenize({ args, options, strict: false, tokens: true, allowPositionals: true });
+  const result = { speakers: options.speakers.default, rawJson: options['raw-json'].default, version: false, filePatterns: positionals };
+  for (const { kind, name, rawName, value, inlineValue } of tokens) {
+    if (kind !== 'option') continue;
+    if (!Object.hasOwn(options, name)) {
+      const [best] = Object.keys(options).sort((a, b) => distance(name, a) - distance(name, b));
+      const hint = distance(name, best) <= 2 ? ` Did you mean --${best}?` : '';
+      throw usageError(`Unknown option ${rawName}.${hint}`, 'unknown_option');
+    }
+    const spec = options[name];
+    if (spec.type === 'boolean') {
+      if (value !== undefined && !['true', 'false'].includes(value)) throw usageError(`${rawName} expects true or false.`);
+      const enabled = value !== 'false';
+      if (name === 'no-raw-json') result.rawJson = !enabled;
+      else result[name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = enabled;
+      continue;
+    }
+    if (!value?.trim() || (!inlineValue && value.startsWith('-'))) throw usageError(`${rawName} requires a value.`);
+    if (name === 'format') {
+      const formats = value.split(',').map(item => item.trim());
+      if (formats.some(item => !spec.values.includes(item))) throw usageError(`--format expects ${spec.values.join(', ')}.`);
+      result.formats = [...new Set([...(result.formats ?? []), ...formats])];
+    } else if (name === 'keyterm') (result.keyterms ??= []).push(value.trim());
+    else if (name === 'output-dir') result.outputDir = path.resolve(value);
+    else if (name === 'provider') result.provider = normalizeProvider(value);
+  }
+  result.provider ??= normalizeProvider(result.version ? undefined : provider);
+  return result;
+}
+
+export function outputMode(args) {
+  const { values } = tokenize({ args, strict: false, options: { help: options.help, json: options.json } });
+  return { help: [true, 'true'].includes(values.help), json: [true, 'true'].includes(values.json) };
 }
 
 export function deriveOutputPath(inputFilePath) {
