@@ -1,36 +1,17 @@
 #!/usr/bin/env node
 
-import { command, failedRow, failure, problem } from './errors.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
+import { command, failedRow, failure, problem } from './errors.js';
+import { help } from './help.js';
 import { loadCliEnv, outputMode, parseArgs } from './lib.js';
 import { planJobs, previewJob, runJob } from './jobs.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-
-
-const usage = `Usage: transcribe [options] recording.mp3 "calls/*.mp3"
-  --provider gateway    Use Microsoft MAI-Transcribe-2.5 (default)
-  --speakers            Enable speaker diarization
-  --raw-json            Save the response with word timestamps (default)
-  --no-raw-json         Omit the raw response
-  --keyterm <phrase>    Supply a vocabulary hint (repeatable)
-  --json                Print one JSON report to stdout
-  --format <list>       Select txt (default), md, srt, vtt. Separate with commas
-  --dry-run             Preview uploads, local work and cost without writes
-  --force               Replace outputs. Media inputs incur a new request
-  --output-dir <dir>    Write transcripts to this directory
-  --version             Print the CLI version
-  --help, -h            Show usage
-
-Preview: transcribe --dry-run --json call.mp3
-Offline: transcribe --format md,srt,vtt call.transcript.raw.json
-A forced media transcription can incur charges. Existing exports are preserved unless forced.`;
-
 const controller = new AbortController();
 const { signal } = controller;
 for (const [name, code] of Object.entries({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129 })) {
@@ -88,7 +69,7 @@ function report(rows, logFile, seconds, options) {
 
 async function main(args) {
   if (outputMode(args).help) {
-    console.log(outputMode(args).json ? JSON.stringify({ usage }) : usage);
+    console.log(outputMode(args).json ? JSON.stringify(help) : help.usage);
     return;
   }
   loadCliEnv(root);
@@ -185,7 +166,7 @@ main(process.argv.slice(2)).catch(error => {
   } else {
     console.error(detail.message);
     showRecovery(detail);
-    if (legacy || error.usage) receipt(usage);
+    if (legacy || error.usage) receipt(help.usage);
   }
   if (!signal.aborted) process.exitCode = error.usage && !legacy ? 2 : 1;
 });

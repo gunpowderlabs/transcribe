@@ -22,6 +22,14 @@ Run `transcribe --help` for the full option list. Use Node.js, Bun, FFmpeg and f
 | Replace a transcript locally | `transcribe --force call.transcript.raw.json` |
 | Pay for a fresh transcription | `transcribe --force call.mp3` |
 
+### Discover the interface
+
+Run `transcribe --help --json` without credentials to inspect option aliases, values, defaults, repeatability, result and error fields, and exit codes. Use `--format=srt,vtt` or `--format srt,vtt`. Separate repeated keyterms with individual `--keyterm` options.
+
+### Interrupt a batch
+
+Press Ctrl+C once to stop local work and retain completed outputs. The CLI exits 130 for Ctrl+C, 143 for SIGTERM, or 129 for SIGHUP. If a request was in flight, check Gateway activity before submitting it again. A second signal stops immediately. Check `problem.data.completedParts` and run a preview with the same settings to inspect recovery.
+
 ## Installation
 
 1. Clone the repository:
@@ -55,9 +63,9 @@ The CLI checks for output collisions before uploading. Rename ambiguous recordin
 
 - By default, each new transcription writes `<basename>.txt` and the full Gateway response with word timestamps in `<basename>.transcript.raw.json` beside the input.
 - `--no-raw-json` requests segment timing and skips the JSON write. Existing JSON files are left alone. `--raw-json` still works. If both flags appear, the last one wins.
-- The CLI skips a recording when all selected outputs exist and contain text.
+- The CLI preserves existing exports. It checks for text, requested speaker labels, and timed caption cues before skipping. If a check fails, inspect the file and export to a separate directory.
 - Log files are stored in the `logs/` directory with timestamps. Set `TRANSCRIBE_LOG_DIR` to override the directory (relative paths resolve from the working directory); missing directories are created automatically.
-- Console output provides real-time status and summary statistics
+- Diagnostic failures produce warnings. Completed outputs and their costs remain in the report.
 
 ## Pricing
 

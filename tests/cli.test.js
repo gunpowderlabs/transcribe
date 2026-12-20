@@ -656,3 +656,19 @@ test('Ctrl+C preserves completed chunks and earlier results in a partial batch',
   expect(partial.results[1].problem.data).toMatchObject({ completedParts: 1, remote: 'unknown' });
   expect(JSON.parse(runCli(['--json', '--dry-run', input]).stdout).results[0].uploadSeconds).toBe(2);
 });
+
+test('machine help exposes accepted options and report shapes without configuration', () => {
+  const result = runCli(['--help', '--json', '--bad'], { env: { TRANSCRIBE_PROVIDER: 'obsolete' } });
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe('');
+  const help = JSON.parse(result.stdout);
+  expect(help.options.find(o => o.name === '--format')).toMatchObject({
+    type: 'string', values: ['txt', 'md', 'srt', 'vtt'], multiple: true, default: ['txt'],
+  });
+  expect(help.options.find(o => o.name === '--raw-json').default).toBe(true);
+  expect(help.resultSchema.results.items.action).toContain('skip');
+  expect(help.errorSchema.reason).toBe('string');
+  expect(help.exitCodes['130']).toContain('canceled');
+  for (const option of help.options) expect(help.usage).toContain(option.name);
+  expect(runCli(['--dry-run', '--', '--help']).status).toBe(1);
+});
