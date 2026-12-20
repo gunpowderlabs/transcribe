@@ -89,9 +89,25 @@ export async function saveProfile(profile, secret, managed) {
   }
 }
 
+async function changeSelection(profile, change) {
+  const { default: lockfile } = await import('proper-lockfile');
+  let release;
+  try {
+    release = lockfile.lockSync(profiles, { stale: 120_000 });
+  } catch (error) {
+    if (error.code !== 'ELOCKED') throw error;
+    throw failure('profile_busy', 'Another terminal is updating profiles. Check transcribe auth status before trying again.');
+  }
+  try {
+    assertCurrent(profile);
+    await change();
+  } finally {
+    release();
+  }
+}
+
 export function activate(profile) {
-  assertCurrent(profile);
-  publish(active, profile, true);
+  return changeSelection(profile, () => publish(active, profile, true));
 }
 
 export async function credential(keySource, name) {
@@ -114,10 +130,11 @@ function assertCurrent(profile) {
   }
 }
 
-export async function forget(profile) {
-  assertCurrent(profile);
-  await keyring(profile.id, entry => entry.deleteCredential());
-  assertCurrent(profile);
-  if (read(active)?.id === profile.id) fs.unlinkSync(active);
-  fs.unlinkSync(profilePath(profile.name));
+export function forget(profile) {
+  return changeSelection(profile, async () => {
+    await keyring(profile.id, entry => entry.deleteCredential());
+    assertCurrent(profile);
+    if (read(active)?.id === profile.id) fs.unlinkSync(active);
+    fs.unlinkSync(profilePath(profile.name));
+  });
 }

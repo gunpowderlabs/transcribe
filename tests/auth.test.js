@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import lockfile from 'proper-lockfile';
 
 let home;
 beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-profile-')); });
@@ -121,6 +122,40 @@ test('switching verifies before activation and reports an environment override',
   expect(report.warning).toContain('--profile one');
   expect(cli(['auth', 'status'], { expected: 'first' }).profile).toBe('one');
   expect(cli(['auth', 'login'], { answers: ['saved', 'two'], expected: 'second' }).profile).toBe('two');
+});
+
+test('concurrent profile changes keep the selection and preserve newly created keys', () => {
+  manual('one', 'first');
+  manual('two', 'second');
+  const release = lockfile.lockSync(path.join(home, '.config', 'transcribe', 'profiles'));
+  const select = ['auth', 'switch', '--profile', 'one'];
+  try {
+    const saved = cli(create, { answers: ['create', team, 5, true], expected: 'do-not-print' });
+    expect(saved.reason).toBe('profile_busy');
+    expect(saved.data.remote).toBe('created');
+    expect(saved.message).toContain('auth switch --profile work');
+    expect(cli(select, { expected: 'first' }).reason).toBe('profile_busy');
+    expect(cli(['auth', 'logout', '--profile', 'two'], { answers: [true] }).reason).toBe('profile_busy');
+    expect(cli(['auth', 'status'], { expected: 'second' }).profile).toBe('two');
+  } finally {
+    release();
+  }
+  expect(cli(['auth', 'status', '--profile', 'work'], { expected: 'do-not-print' }).profile).toBe('work');
+  expect(cli(select, { expected: 'first' }).profile).toBe('one');
+});
+
+test('revoke reports remote success separately if local cleanup is busy', () => {
+  const expected = 'do-not-print';
+  cli(create, { answers: ['create', team, 5, true], expected });
+  const release = lockfile.lockSync(path.join(home, '.config', 'transcribe', 'profiles'));
+  try {
+    const report = cli(['auth', 'revoke', '--profile', 'work'], { answers: ['work'] });
+    expect(report.reason).toBe('logout_failed');
+    expect(report.data.remote).toBe('revoked');
+  } finally {
+    release();
+  }
+  expect(cli(['auth', 'logout', '--profile', 'work'], { answers: [true] }).removed).toBe(true);
 });
 
 test('switching cannot select a profile removed during verification', () => {

@@ -86,11 +86,19 @@ async function login(name, keySource, prompts, context) {
     await verifyGatewayKey(secret, context.signal);
     await saveProfile(profile, secret);
   }
-  return selectProfile(profile, managed, keySource);
+  try {
+    return await selectProfile(profile, managed, keySource);
+  } catch (error) {
+    if (managed) error.remote = 'created';
+    if (error.reason === 'profile_busy') {
+      error.message = `Saved ${label} but another terminal is updating profiles. Run transcribe auth switch --profile ${label} when it finishes.`;
+    }
+    throw error;
+  }
 }
 
-function selectProfile(profile, managed, keySource) {
-  activate(profile);
+async function selectProfile(profile, managed, keySource) {
+  await activate(profile);
   const report = result({ keySource: 'keyring', profile: profile.name, managed });
   if (keySource === 'environment') {
     report.data.warning = `AI_GATEWAY_API_KEY takes precedence. Use --profile ${profile.name} to select this key explicitly.`;
@@ -114,8 +122,13 @@ async function revoke(profile, prompts, context) {
   await revokeGatewayKey(managed, context.signal);
   try {
     await forget(profile);
-  } catch {
-    throw failure('logout_failed', `Remote key revoked. Run transcribe auth logout --profile ${profile.name} to finish local cleanup.`);
+  } catch (error) {
+    if (error.reason === 'profile_changed') {
+      throw failure('profile_changed', 'Remote key revoked. A different local profile now uses that name and was left intact.', { remote: 'revoked' });
+    }
+    if (error.reason !== 'profile_not_found') {
+      throw failure('logout_failed', `Remote key revoked. Check the local profile before running transcribe auth logout --profile ${profile.name}.`, { remote: 'revoked' });
+    }
   }
   return {
     data: { ok: true, status: 'ok', profile: profile.name, removed: true, revoked: true },
