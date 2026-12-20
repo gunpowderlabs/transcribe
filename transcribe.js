@@ -90,6 +90,22 @@ async function main(args) {
   }
   if (!options.filePatterns.length) throw failure('missing_input', 'Please provide at least one file path or pattern', { usage: true });
   if (legacy && !options.json) console.log(chalk.blue('TRANSCRIPTION CLI (Vercel AI Gateway)'));
+  const spinner = options.json || !process.stderr.isTTY || process.env.CI ? null : ora({ discardStdin: false });
+  if (!options.json) {
+    options.progress = phase => {
+      if (!spinner) console.error(phase);
+      else if (spinner.isSpinning) spinner.text = phase;
+      else spinner.start(phase);
+    };
+  }
+  try {
+    await execute(options, spinner);
+  } finally {
+    spinner?.stop();
+  }
+}
+
+async function execute(options, spinner) {
   const jobs = await planJobs(options);
   if (options.dryRun) {
     const rows = [];
@@ -97,6 +113,7 @@ async function main(args) {
       const row = await previewJob(job, options);
       rows.push(row);
     }
+    spinner?.stop();
     report(rows, null, 0, options);
     return;
   }
@@ -108,21 +125,21 @@ async function main(args) {
   const dir = process.env.TRANSCRIBE_LOG_DIR || path.join(root, 'logs');
   let logFile = path.resolve(dir, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.log`);
   const rows = [];
-  const spinner = options.json ? null : ora();
   for (const job of jobs) {
-    spinner?.start(`${job.action}: ${job.input}`);
+    options.progress?.(`${job.action}: ${job.input}`);
     let row;
     try {
       row = await runJob(job, options);
     } catch (error) {
       row = failedRow({ input: job.input, files: [], duration: 0, cost: null, warnings: [] }, error);
     }
+    spinner?.stop();
     if (row.error) {
-      spinner?.fail(`${job.input}: ${row.error}`);
+      if (!options.json) console.error(`${job.input}: ${row.error}`);
       if (!options.json) showRecovery(row.problem);
       process.exitCode = 1;
     } else {
-      spinner?.succeed(`${row.action}: ${row.files.join(', ')}`);
+      if (!options.json) console.error(`${row.action}: ${row.files.join(', ')}`);
     }
     if (process.env.DEBUG_LOGS !== 'true') delete row.debug;
     if (logFile) {

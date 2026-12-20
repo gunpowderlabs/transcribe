@@ -29,25 +29,29 @@ function unknownOutcome() {
   });
 }
 
-async function send(request) {
+async function send(request, progress) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await fetch(GATEWAY_URL, { ...request, redirect: 'error', signal: AbortSignal.timeout(600_000) });
+      const pending = fetch(GATEWAY_URL, { ...request, redirect: 'error', signal: AbortSignal.timeout(600_000) });
+      progress?.('Transcribing via Microsoft MAI-Transcribe-2.5');
+      return await pending;
     } catch (error) {
       const code = error.cause?.code ?? error.code;
       if (!['EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) throw unknownOutcome();
       if (attempt >= 2) throw Object.assign(new Error('Cannot connect to AI Gateway.'), {
         reason: 'connection_failed', retryable: true,
       });
+      progress?.(`Retrying connection (${attempt + 1}/2)`);
       await delay(1000 * 2 ** attempt);
     }
   }
 }
 
 /** Transcribe a recording through Vercel AI Gateway. */
-export async function transcribeWithGateway(filePath, { speakers, rawJson, keyterms }, apiKey, checkpoint) {
+export async function transcribeWithGateway(filePath, options, apiKey, checkpoint) {
+  const { speakers, rawJson } = options;
   const { result, duration, resumed } = await submitAudio(filePath, audio =>
-    requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey), checkpoint);
+    requestTranscript(audio, options, apiKey), checkpoint, options);
   const transcript = readTranscript(result, { speakers, rawJson });
   if (resumed.size) {
     transcript.warnings.push(`Reused ${resumed.size} completed parts from a previous attempt.`);
@@ -60,7 +64,7 @@ export async function transcribeWithGateway(filePath, { speakers, rawJson, keyte
   return transcript;
 }
 
-async function requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey) {
+async function requestTranscript(audio, { speakers, rawJson, keyterms, progress }, apiKey) {
   const response = await send({
     method: 'POST',
     headers: {
@@ -80,7 +84,7 @@ async function requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey)
         },
       },
     }),
-  });
+  }, progress);
 
   const { status, headers } = response;
   const requestId = headers.get('x-vercel-id') ?? headers.get('x-request-id') ?? undefined;

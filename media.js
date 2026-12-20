@@ -60,7 +60,7 @@ export function planParts(duration, checkpoint) {
   return parts;
 }
 
-export async function submitAudio(file, submit, checkpoint) {
+export async function submitAudio(file, submit, checkpoint, { progress }) {
   const type = types[path.extname(file).toLowerCase()];
   const large = (await stat(file)).size > maxBytes;
   const duration = await durationMs(file).catch(error => {
@@ -70,28 +70,33 @@ export async function submitAudio(file, submit, checkpoint) {
   const chunks = [];
 
   const resumed = new Set();
-  async function part({ start, length, depth, saved }) {
+  async function part({ start, length, depth, saved }, label) {
     const id = `${start}:${length}`;
     if (saved) {
+      progress?.(`Reusing completed part ${label}`);
       chunks.push({ offsetMilliseconds: start, response: saved });
       resumed.add(start);
       return;
     }
+    progress?.(`Preparing part ${label}`);
     const media = type && !large && !depth && duration <= hour
       ? { audio: await readFile(file, 'base64'), mediaType: type }
       : await encode(file, start, length);
     try {
+      progress?.(`Uploading part ${label}`);
       const response = await submit(media);
       if (duration > hour || depth) checkpoint?.save(id, response);
       chunks.push({ offsetMilliseconds: start, response });
     } catch (error) {
       if (error.status !== 413 || !length || length < 2000 || depth >= 8) throw error;
       checkpoint?.save(id, 'split');
+      progress?.(`Splitting rejected part ${label}`);
       const half = Math.floor(length / 2);
-      await part({ start, length: half, depth: depth + 1 });
-      await part({ start: start + half, length: length - half, depth: depth + 1 });
+      await part({ start, length: half, depth: depth + 1 }, `${label} (first half)`);
+      await part({ start: start + half, length: length - half, depth: depth + 1 }, `${label} (second half)`);
     }
   }
-  for (const item of planParts(duration, checkpoint)) await part(item);
+  const parts = planParts(duration, checkpoint);
+  for (const [index, item] of parts.entries()) await part(item, `${index + 1}/${parts.length}`);
   return { duration, resumed, result: chunks.length === 1 ? chunks[0].response : { chunks } };
 }

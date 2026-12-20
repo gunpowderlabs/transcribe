@@ -587,3 +587,15 @@ test('v2 separates complete failures, paths and receipts while retaining v1 opt-
   const old = runCli([input], { env: { TRANSCRIBE_COMPAT: '1' } });
   expect(old.stdout).toContain('Minutes');
 });
+
+test('progress names phases on stderr and stays silent in JSON mode', () => {
+  const input = recording('phases.mp3');
+  const human = runCli([input], gateway());
+  for (const phase of ['Preparing', 'Uploading part 1/1', 'Transcribing', 'Saving']) {
+    expect(human.stderr).toContain(phase);
+    expect(human.stdout).not.toContain(phase);
+  }
+  const machine = runCli(['--json', '--force', input], gateway());
+  expect(machine.status).toBe(0);
+  expect(machine.stderr).toBe('');
+});

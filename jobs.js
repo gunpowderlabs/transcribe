@@ -72,6 +72,7 @@ export async function planJobs(options) {
     if (external && !fs.existsSync(marker) && targets.some(file => fs.existsSync(file))) {
       throw failure('output_collision', `Output collision at ${text}. Choose another output directory.`);
     }
+    options.progress?.(`Preparing ${input}`);
     const source = marker ? await fingerprint(input) : null;
     checkSource(marker, source, options.force);
     if (reuseAdjacent) {
@@ -83,6 +84,7 @@ export async function planJobs(options) {
   for (const job of jobs) {
     job.action = decide(job, options);
     if (job.action === 'render') {
+      options.progress?.(`Validating local exports from ${job.raw}`);
       const result = readTranscript(JSON.parse(fs.readFileSync(job.raw, 'utf8')), options);
       job.local = {
         duration: result.duration, warnings: result.warnings, costInfo: result.costInfo,
@@ -206,6 +208,7 @@ export async function runJob(job, options) {
   const local = action === 'render';
   const checkpoint = checkpointFor(job, options);
   const result = job.local ?? await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY, checkpoint);
+  options.progress?.(`Saving exports for ${input}`);
   const saved = [];
   const outcome = {
     ...row, duration: result.duration, warnings: result.warnings,
