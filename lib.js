@@ -14,6 +14,7 @@ export function normalizeProvider(provider) {
 }
 
 export const options = {
+  profile: { type: 'string', hint: 'name', description: 'Use a saved credential instead of the default key' },
   provider: { type: 'string', values: ['gateway'], default: 'gateway', description: 'Use Microsoft MAI-Transcribe-2.5' },
   speakers: { type: 'boolean', default: false, description: 'Label speaker turns' },
   'raw-json': { type: 'boolean', default: true, description: 'Save the response with word timestamps' },
@@ -64,7 +65,8 @@ export function parseArgs(args, provider) {
       continue;
     }
     if (!value?.trim() || (!inlineValue && value.startsWith('-'))) throw usageError(`${rawName} requires a value.`);
-    if (name === 'format') {
+    if (name === 'profile') result.profile = value;
+    else if (name === 'format') {
       const formats = value.split(',').map(item => item.trim());
       if (formats.some(item => !spec.values.includes(item))) throw usageError(`--format expects ${spec.values.join(', ')}.`);
       result.formats = [...new Set([...(result.formats ?? []), ...formats])];
@@ -80,16 +82,22 @@ export function diagnosticCommand(args) {
   const { tokens, positionals } = tokenize({ args, options, strict: false, tokens: true, allowPositionals: true });
   const first = tokens.find(token => token.kind !== 'option');
   if (first?.kind !== 'positional' || !['doctor', 'auth'].includes(first.value)) return null;
-  const auth = first.value === 'auth';
-  const validWords = auth
-    ? (positionals.length === 2 && positionals[1] === 'status') || (positionals.length === 1 && outputMode(args).help)
-    : positionals.length === 1;
-  const validFlags = tokens.every(token => token.kind === 'positional' ||
-    (token.kind === 'option' && ['help', 'json'].includes(token.name) &&
-     (token.value === undefined || ['true', 'false'].includes(token.value))));
-  const command = auth ? 'auth status' : 'doctor';
-  if (!validWords || !validFlags) throw usageError(`Usage: transcribe ${command} [--json] [--help]`);
-  return command;
+  const command = first.value === 'auth' && positionals.length === 1 && outputMode(args).help
+    ? 'auth status' : positionals.join(' ');
+  if (!['doctor', 'auth status', 'auth login'].includes(command)) {
+    throw usageError('Usage: transcribe auth <login|status> [--profile name] [--json]');
+  }
+  let name;
+  for (const token of tokens) {
+    if (token.kind === 'positional') continue;
+    if (token.name === 'profile' && !name && token.value?.trim() && !token.value.startsWith('-')) {
+      name = token.value;
+    } else if (!['help', 'json'].includes(token.name) ||
+        (token.value !== undefined && !['true', 'false'].includes(token.value))) {
+      throw usageError(`Usage: transcribe ${command} [--profile name] [--json] [--help]`);
+    }
+  }
+  return { command, name };
 }
 
 export function outputMode(args) {

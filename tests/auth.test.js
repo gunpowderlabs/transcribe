@@ -1,0 +1,74 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+let home;
+beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-profile-')); });
+afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+function cli(args, scenario = {}) {
+  const child = spawnSync('bun', ['--preload', './tests/auth-fixture.js', './transcribe.js', ...args, '--json'], {
+    encoding: 'utf8', timeout: 5000,
+    env: {
+      PATH: process.env.PATH, HOME: home, TRANSCRIBE_LOG_DIR: home,
+      TEST_AUTH: JSON.stringify({ answers: [], ...scenario }),
+      ...(scenario.envKey && { AI_GATEWAY_API_KEY: scenario.envKey }),
+    },
+  });
+  const output = child.stdout + child.stderr;
+  expect(output).not.toContain('do-not-print');
+  const data = JSON.parse(child.stdout || child.stderr);
+  expect(child.status).toBe(data.ok ? 0 : data.reason === 'invalid_option' ? 2 : 1);
+  return data;
+}
+
+function manual(name, key = 'do-not-print') {
+  return cli(['auth', 'login', '--profile', name], { answers: ['manual', key], expected: key });
+}
+
+test('a verified profile survives a new process and the index contains no key', () => {
+  expect(manual('work')).toMatchObject({ profile: 'work', authenticated: true });
+  const files = path.join(home, '.config', 'transcribe');
+  expect(fs.readFileSync(path.join(files, 'profiles/work.json'), 'utf8')).not.toContain('do-not-print');
+  expect(cli(['auth', 'status'], { expected: 'do-not-print' })).toMatchObject({ profile: 'work', keySource: 'keyring' });
+  expect(cli(['doctor'])).toMatchObject({ ok: true, profile: 'work' });
+  expect(cli(['auth', 'login', '--profile', 'work'], { answers: ['manual'] }).reason).toBe('profile_exists');
+});
+
+test('explicit profile beats the shell, shell beats a saved default, saved default beats dotenv', () => {
+  fs.writeFileSync(path.join(home, '.env.local'), 'AI_GATEWAY_API_KEY=from-file');
+  expect(cli(['auth', 'login', '--profile', 'old'], { answers: ['import'], expected: 'from-file' }).ok).toBe(true);
+  expect(manual('new').ok).toBe(true);
+  const args = ['auth', 'status'];
+  expect(cli(args, { expected: 'do-not-print' }).profile).toBe('new');
+  expect(cli(args, { envKey: 'shell', expected: 'shell', locked: true }).keySource).toBe('environment');
+  expect(cli([...args, '--profile=old'], { envKey: 'shell', expected: 'from-file' }).profile).toBe('old');
+  expect(cli([...args, '--profile', 'missing'], { envKey: 'shell' }).reason).toBe('profile_not_found');
+  expect(cli(args, { locked: true }).reason).toBe('keyring_unavailable');
+});
+
+test('login refuses unattended prompts, invalid names, locked stores and rejected keys', () => {
+  const args = ['auth', 'login', '--profile', 'test'];
+  expect(cli(args, { headless: true }).reason).toBe('interactive_required');
+  expect(manual('../escape').reason).toBe('invalid_profile');
+  expect(cli(args, { locked: true, answers: ['manual'] }).reason).toBe('keyring_unavailable');
+  expect(cli(args, { answers: ['manual', 'bad'], expected: 'bad', deny: true }).reason).toBe('authentication_failed');
+  expect(cli(['auth', 'status', '--profile', 'test']).reason).toBe('profile_not_found');
+});
+
+test('only an upload needs the saved key, and a missing profile cannot silently change billing', () => {
+  const file = path.join(home, 'test.mp3');
+  const audio = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '1', file]);
+  expect(audio.status).toBe(0);
+  expect(manual('work').ok).toBe(true);
+  expect(cli(['--dry-run', file], { locked: true }).ok).toBe(true);
+  expect(cli(['--profile', 'missing', file]).reason).toBe('profile_not_found');
+  expect(cli([file], { expected: 'do-not-print' }).ok).toBe(true);
+  expect(cli([file], { locked: true }).results[0].action).toBe('skip');
+  expect(fs.readFileSync(file.replace('.mp3', '.txt'), 'utf8')).toContain('Recorded sentence.');
+  for (const name of fs.readdirSync(home).filter(f => f.endsWith('.log'))) {
+    expect(fs.readFileSync(path.join(home, name), 'utf8')).not.toContain('do-not-print');
+  }
+});

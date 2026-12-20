@@ -9,17 +9,22 @@ const definitions = Object.entries(options).map(([name, spec]) => ({
 
 const summary = 'Transcribe media with Microsoft MAI-Transcribe-2.5 or export saved responses locally.';
 export const commands = {
+  'auth login': {
+    path: 'transcribe auth login',
+    summary: 'Verify and save a Gateway key in the OS credential store.',
+    usage: 'Usage: transcribe auth login [--profile name] [--json] [--help]\nUse a terminal for secure entry. For automation set AI_GATEWAY_API_KEY.',
+  },
   'auth status': {
     path: 'transcribe auth status',
     summary: 'Verify the Gateway key online without uploading audio.',
-    usage: 'Usage: transcribe auth status [--json] [--help]\nVerify AI_GATEWAY_API_KEY with a read-only Gateway request. No audio is sent.',
-    resultSchema: { ok: true, status: 'ok', authenticated: true, keySource: 'string' },
+    usage: 'Usage: transcribe auth status [--profile name] [--json] [--help]\nVerify AI_GATEWAY_API_KEY with a read-only Gateway request. No audio is sent.',
+    resultSchema: { ok: true, status: 'ok', authenticated: true, keySource: 'string', profile: 'string?' },
   },
   doctor: {
     path: 'transcribe doctor',
     summary: 'Check the local installation and key presence offline.',
-    usage: 'Usage: transcribe doctor [--json] [--help]\nCheck Node.js, FFmpeg, ffprobe, provider, key presence and log access offline.',
-    resultSchema: { ok: 'boolean', status: ['ok', 'action_required'], keySource: 'string or null',
+    usage: 'Usage: transcribe doctor [--profile name] [--json] [--help]\nCheck Node.js, FFmpeg, ffprobe, provider, key presence and log access offline.',
+    resultSchema: { ok: 'boolean', status: ['ok', 'action_required'], keySource: 'string or null', profile: 'string?',
       checks: { items: { name: 'string', status: ['pass', 'fail', 'warn'], message: 'string' } } },
   },
 };

@@ -203,7 +203,7 @@ export function previewJob(job, options) {
   };
 }
 
-export async function runJob(job, options) {
+export async function runJob(job, options, secret) {
   const { input, text, raw, action, outputs } = job;
   const files = outputs.map(output => output.file);
   const row = { input, action, files, cost: 0, duration: 0, warnings: [] };
@@ -214,7 +214,7 @@ export async function runJob(job, options) {
 
   fs.mkdirSync(path.dirname(text), { recursive: true });
   const local = action === 'render';
-  const result = job.local ?? await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY, job.audio);
+  const result = job.local ?? await transcribeWithGateway(input, options, secret, job.audio);
   options.progress?.(`Saving exports for ${input}`);
   const saved = [];
   const outcome = {

@@ -823,7 +823,7 @@ describe('auth status', () => {
     expect(JSON.parse(result.stderr).reason).toBe('missing_credentials');
     const help = runCli(['auth', '--help', '--json'], { env, preload });
     expect(JSON.parse(help.stdout).path).toBe('transcribe auth status');
-    for (const args of [[], ['login'], ['status', 'file.mp3'], ['status', '--force'], ['--', 'status']]) {
+    for (const args of [[], ['unknown'], ['status', 'file.mp3'], ['status', '--force'], ['--', 'status']]) {
       const bad = runCli(['auth', ...args, '--json'], { env, preload });
       expect(bad.status).toBe(2);
     }

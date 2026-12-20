@@ -1,0 +1,37 @@
+import { mock } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const scenario = JSON.parse(process.env.TEST_AUTH);
+for (const stream of [process.stdin, process.stderr]) {
+  Object.defineProperty(stream, 'isTTY', { value: !scenario.headless });
+}
+
+const answer = () => {
+  if (!scenario.answers.length) throw new Error('Unexpected prompt');
+  return scenario.answers.shift();
+};
+mock.module('@inquirer/prompts', () => ({
+  input: answer, password: answer, select: answer, confirm: answer,
+}));
+
+mock.module('@napi-rs/keyring', () => ({
+  Entry: class {
+    constructor(service, id) {
+      if (scenario.locked) throw new Error('do-not-print');
+      this.file = path.join(process.env.HOME, 'test-key-' + id);
+    }
+    getPassword() {
+      return fs.existsSync(this.file) ? fs.readFileSync(this.file, 'utf8') : null;
+    }
+    setPassword(value) { fs.writeFileSync(this.file, value); }
+    deleteCredential() { fs.unlinkSync(this.file); return true; }
+  },
+}));
+
+globalThis.fetch = async (url, request) => {
+  if (!scenario.expected || request.headers.Authorization !== 'Bearer ' + scenario.expected) process.exit(87);
+  if (scenario.deny) return new Response('denied', { status: 401 });
+  if (url.endsWith('/credits')) return Response.json({ balance: 0 });
+  return Response.json({ text: 'Recorded sentence.', durationInSeconds: 1 });
+};

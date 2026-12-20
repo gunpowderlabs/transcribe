@@ -9,7 +9,8 @@ import Table from 'cli-table3';
 import { command, failedRow, failure, problem } from './errors.js';
 import { commands, help } from './help.js';
 import { doctor } from './doctor.js';
-import { verifyGatewayKey } from './gateway.js';
+import { authCommand } from './auth.js';
+import { credential } from './profiles.js';
 import { diagnosticCommand, loadCliEnv, outputMode, parseArgs } from './lib.js';
 import { planJobs, previewJob, runJob } from './jobs.js';
 
@@ -96,20 +97,19 @@ async function main(args) {
   const mode = outputMode(args);
   const diagnostic = diagnosticCommand(args);
   if (mode.help) {
-    const page = commands[diagnostic] ?? help;
+    const page = commands[diagnostic?.command] ?? help;
     console.log(mode.json ? JSON.stringify(page) : page.usage);
     return;
   }
   const { keySource } = loadCliEnv(root);
-  if (diagnostic === 'auth status') {
-    await verifyGatewayKey(process.env.AI_GATEWAY_API_KEY, signal);
-    console.log(mode.json
-      ? JSON.stringify({ ok: true, status: 'ok', authenticated: true, keySource })
-      : `Authenticated with Vercel AI Gateway using AI_GATEWAY_API_KEY from ${keySource}.`);
+  if (diagnostic?.command.startsWith('auth ')) {
+    const { data, message } = await authCommand(diagnostic, keySource, signal);
+    console.log(mode.json ? JSON.stringify(data) : message);
     return;
   }
-  if (diagnostic === 'doctor') {
-    const report = await doctor(root, keySource, signal);
+  if (diagnostic?.command === 'doctor') {
+    const selected = await credential(keySource, diagnostic.name);
+    const report = await doctor(root, selected, signal);
     const print = report.ok ? console.log : receipt;
     if (mode.json) print(JSON.stringify(report));
     else for (const check of report.checks) print(`${check.status.toUpperCase()}  ${check.name} · ${check.message}`);
@@ -134,13 +134,13 @@ async function main(args) {
     };
   }
   try {
-    await execute(options, spinner);
+    await execute(options, spinner, keySource);
   } finally {
     spinner?.stop();
   }
 }
 
-async function execute(options, spinner) {
+async function execute(options, spinner, keySource) {
   const jobs = await planJobs(options);
   signal.throwIfAborted();
   if (options.dryRun) {
@@ -154,8 +154,10 @@ async function execute(options, spinner) {
     report(rows, null, 0, options);
     return;
   }
-  if (jobs.some(job => job.audio?.parts.some(part => !part.saved)) && !process.env.AI_GATEWAY_API_KEY) {
-    throw failure('missing_credentials', 'Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY.');
+  let secret;
+  if (jobs.some(job => job.audio?.parts.some(part => !part.saved))) {
+    ({ secret } = await credential(keySource, options.profile));
+    if (!secret?.trim()) throw failure('missing_credentials', 'Missing Vercel AI Gateway API key. Run transcribe auth login or set AI_GATEWAY_API_KEY.');
   }
 
   const start = Date.now();
@@ -167,7 +169,7 @@ async function execute(options, spinner) {
     let row;
     try {
       signal.throwIfAborted();
-      row = await runJob(job, options);
+      row = await runJob(job, options, secret);
     } catch (error) {
       row = failedRow({ input: job.input, files: [], duration: 0, cost: null, warnings: [] }, signal.reason ?? error);
     }
@@ -211,5 +213,5 @@ main(process.argv.slice(2)).catch(error => {
     showRecovery(detail);
     if (legacy || error.usage) receipt(help.usage);
   }
-  if (!signal.aborted) process.exitCode = error.usage && !legacy ? 2 : 1;
+  if (!signal.aborted && error.reason !== 'canceled') process.exitCode = error.usage && !legacy ? 2 : 1;
 });
