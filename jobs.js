@@ -44,10 +44,10 @@ export async function planJobs(options) {
     }
     jobs.push({ input, text, raw, fromRaw, marker, source });
   }
-  return jobs.map(job => ({ ...job, action: decide(job) }));
+  return jobs.map(job => ({ ...job, action: decide(job, options) }));
 }
 
-function decide({ input, text, raw, fromRaw, marker }) {
+function decide({ input, text, raw, fromRaw, marker }, options) {
   if (!marker && !fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
     const dir = path.dirname(input);
     const sibling = fs.readdirSync(dir).some(name =>
@@ -55,6 +55,12 @@ function decide({ input, text, raw, fromRaw, marker }) {
       path.join(dir, name) !== input &&
       deriveOutputPath(name).toLowerCase() === path.basename(text).toLowerCase());
     if (sibling) throw new Error(`Possible output collision for ${input}. Rename the recordings.`);
+  }
+  if (options.force) {
+    if (!fromRaw && !options.rawJson && fs.existsSync(raw)) {
+      throw new Error(`Move ${raw} first or choose a new directory to avoid stale JSON.`);
+    }
+    return fromRaw ? 'render' : 'transcribe';
   }
   if (fs.existsSync(text)) {
     if (!fs.readFileSync(text, 'utf8').trim()) throw new Error(`Empty transcript: ${text}. Review before retrying.`);
@@ -64,11 +70,12 @@ function decide({ input, text, raw, fromRaw, marker }) {
   return 'transcribe';
 }
 
-function publish(file, contents) {
+function publish(file, contents, replace = false) {
   const temp = path.join(path.dirname(file), `.transcribe-${randomUUID()}`);
   try {
     fs.writeFileSync(temp, contents, { flag: 'wx', mode: 0o600 });
-    fs.linkSync(temp, file);
+    if (replace) fs.renameSync(temp, file);
+    else fs.linkSync(temp, file);
   } finally {
     fs.rmSync(temp, { force: true });
   }
@@ -92,10 +99,10 @@ export async function runJob(job, options) {
   if (local) {
     files.push(raw);
   } else if (options.rawJson) {
-    publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n');
+    publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n', options.force);
     files.push(raw);
   }
-  publish(text, result.formattedText);
+  publish(text, result.formattedText, options.force);
   return {
     ...row, duration: result.duration, warnings: result.warnings,
     cost: local ? 0 : result.costInfo.estimatedCost, model: result.costInfo.model,

@@ -124,3 +124,7 @@ For multiple requests, the raw file contains `chunks` with each part's `offsetMi
 ## Choose an output directory
 
 Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together. The directory also holds a private `.<basename>.source` file with a hash of the source path to guard against different inputs sharing a destination. To render an existing response elsewhere, pass the raw JSON as the input.
+
+## Replace existing outputs
+
+`transcribe --force call.mp3` sends a fresh, billable request. `transcribe --force call.transcript.raw.json` rerenders locally. Each replaces selected outputs after a successful response. Move previous JSON aside before forcing a text-only run. Collision checks always apply.

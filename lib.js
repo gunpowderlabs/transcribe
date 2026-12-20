@@ -34,6 +34,8 @@ export function parseArgs(args) {
         throw new Error('--keyterm requires a word or phrase.');
       }
       (options.keyterms ??= []).push(term);
+    } else if (arg === '--force') {
+      options.force = true;
     } else if (arg === '--output-dir') {
       const dir = args[++index];
       if (!dir || dir.startsWith('--')) throw new Error('--output-dir requires a directory.');

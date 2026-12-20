@@ -336,3 +336,25 @@ test('renders a saved response to another directory offline', () => {
   expect(runCli([raw, '--output-dir', dest]).status).toBe(0);
   expect(fs.readFileSync(path.join(dest, 'saved.txt'), 'utf8')).toBe('Ready?');
 });
+
+test('force replaces prior transcripts only after a successful request', () => {
+  const input = recording('replace.mp3');
+  const txt = path.join(tmpDir, 'replace.txt');
+  const raw = path.join(tmpDir, 'replace.transcript.raw.json');
+  fs.writeFileSync(txt, 'prior');
+  fs.writeFileSync(raw, 'prior response');
+  expect(runCli(['--force', input], gateway({ text: '' })).status).toBe(1);
+  expect(fs.readFileSync(txt, 'utf8')).toBe('prior');
+  expect(fs.readFileSync(raw, 'utf8')).toBe('prior response');
+  expect(runCli(['--force', input], gateway()).status).toBe(0);
+  expect(fs.readFileSync(txt, 'utf8')).toBe('Ready?');
+  expect(JSON.parse(fs.readFileSync(raw, 'utf8'))).toEqual(sample);
+  expect(runCli(['--force', raw]).status).toBe(0);
+});
+
+test('force never overwrites input or allows multiple files per target', () => {
+  const file = recording('source.txt');
+  expect(runCli(['--force', file], gateway()).status).toBe(1);
+  expect(fs.readFileSync(file, 'utf8')).toBe('synthetic audio');
+  expect(runCli(['--force', recording('alias.wav'), recording('alias.mp3')], gateway()).status).toBe(1);
+});
