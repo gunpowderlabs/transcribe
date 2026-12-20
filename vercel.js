@@ -1,12 +1,41 @@
-import { spawn } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import spawn from 'cross-spawn';
 import { failure } from './errors.js';
 
-function options(signal) {
+function start(args, signal) {
+  signal?.throwIfAborted();
   const env = { NO_COLOR: '1', VERCEL_TELEMETRY_DISABLED: '1' };
-  for (const key of ['HOME', 'PATH', 'TERM', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot']) {
+  for (const key of ['HOME', 'PATH', 'PATHEXT', 'TERM', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot']) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  return { env, signal, cwd: env.HOME };
+  const interactive = args[0] === 'login';
+  const detached = !interactive && process.platform !== 'win32';
+  const child = spawn('vercel', args, {
+    env, cwd: env.HOME ?? env.USERPROFILE, detached, stdio: interactive ? ['inherit', 2, 2] : 'pipe',
+  });
+  const stop = () => {
+    if (!child.pid || child.exitCode !== null) return;
+    if (process.platform === 'win32' && env.SystemRoot) {
+      // npm's .cmd shim launches Node as a grandchild. Stop both before the shim exits.
+      const taskkill = join(env.SystemRoot, 'System32', 'taskkill.exe');
+      const result = spawnSync(taskkill, ['/pid', String(child.pid), '/t', '/f'], {
+        env, stdio: 'ignore', windowsHide: true, timeout: 5000,
+      });
+      if (result.status === 0) return;
+    }
+    if (detached) {
+      try { return process.kill(-child.pid, 'SIGKILL'); } catch {}
+    }
+    child.kill(interactive ? 'SIGTERM' : 'SIGKILL');
+  };
+  const timeout = interactive ? undefined : setTimeout(stop, 30_000);
+  signal?.addEventListener('abort', stop, { once: true });
+  child.once('close', () => {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', stop);
+  });
+  return child;
 }
 
 function unavailable() {
@@ -22,39 +51,18 @@ function parse(text) {
 }
 
 async function machine(args, signal, input) {
-  signal?.throwIfAborted();
   const account = args[0] === 'whoami';
-  const detached = process.platform !== 'win32';
-  const child = spawn('vercel', [...args, '--non-interactive', '--no-retry'], {
-    ...options(), detached,
-  });
-  const stop = () => {
-    if (!child.pid || child.exitCode !== null) return;
-    try {
-      if (detached) process.kill(-child.pid, 'SIGKILL');
-      else child.kill('SIGKILL');
-    } catch {
-      child.kill('SIGKILL');
-    }
-  };
-  const timeout = setTimeout(stop, 30_000);
-  signal?.addEventListener('abort', stop, { once: true });
+  const child = start([...args, '--non-interactive', '--no-retry'], signal);
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', text => { stdout += text; });
   child.stderr.setEncoding('utf8').on('data', text => { stderr += text; });
   child.stdin.on('error', () => {});
   child.stdin.end(input && JSON.stringify(input));
-  let code;
-  try {
-    code = await new Promise((resolve, reject) => {
-      child.once('error', () => reject(unavailable()));
-      child.once('close', resolve);
-    });
-  } finally {
-    clearTimeout(timeout);
-    signal?.removeEventListener('abort', stop);
-  }
+  const code = await new Promise((resolve, reject) => {
+    child.once('error', () => reject(unavailable()));
+    child.once('close', resolve);
+  });
   if (signal?.aborted) {
     if (!account) {
       signal.reason.remote = 'unknown';
@@ -71,9 +79,8 @@ async function machine(args, signal, input) {
 }
 
 function login(signal) {
-  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn('vercel', ['login'], { ...options(signal), stdio: ['inherit', 2, 2] });
+    const child = start(['login'], signal);
     child.on('error', () => reject(signal?.aborted ? signal.reason : unavailable()));
     child.on('close', code => {
       if (signal?.aborted) return reject(signal.reason);

@@ -6,12 +6,12 @@ import { createGatewayKey, revokeGatewayKey, vercelAccount } from '../vercel.js'
 
 let home;
 const env = { ...process.env };
-const key = { teamId: 'team_1', name: "My key '$USER'", monthlyLimitUsd: 5 };
+const key = { teamId: 'team_1', name: "My key '$USER' & %PATH%", monthlyLimitUsd: 5 };
 const created = { apiKey: { id: 'key_1' }, apiKeyString: 'vck_fake' };
 const account = { username: 'alex', teams: [{ id: 'team_1', slug: 'company' }] };
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), 'mock-vercel-'));
+  home = mkdtempSync(join(tmpdir(), 'mock vercel-'));
   Object.assign(process.env, {
     HOME: home, PATH: home, AI_GATEWAY_API_KEY: 'private', VERCEL_TOKEN: 'private', VERCEL_ORG_ID: 'other',
   });
@@ -26,8 +26,12 @@ afterEach(() => {
 });
 
 function mock(...responses) {
-  writeFileSync(join(home, 'vercel'), `#!${process.execPath}
-    import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+  const windows = process.platform === 'win32';
+  if (windows) {
+    writeFileSync(join(home, 'vercel.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0vercel.js" %*\r\n`);
+  }
+  writeFileSync(join(home, windows ? 'vercel.js' : 'vercel'), `#!${process.execPath}
+    import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
     const argv = process.argv.slice(2);
     const path = process.env.HOME + '/calls';
     const index = existsSync(path) ? readFileSync(path, 'utf8').trim().split('\\n').length : 0;
@@ -35,7 +39,10 @@ function mock(...responses) {
     const { VERCEL_TOKEN, AI_GATEWAY_API_KEY, VERCEL_ORG_ID } = process.env;
     appendFileSync(path, JSON.stringify({ argv, input, VERCEL_TOKEN, AI_GATEWAY_API_KEY, VERCEL_ORG_ID }) + '\\n');
     const [status, data, stderr] = ${JSON.stringify(responses)}[index] ?? [3];
-    if (status === 'hold') await Bun.sleep(30000);
+    if (status === 'hold') {
+      writeFileSync(process.env.HOME + '/holding', '');
+      await Bun.sleep(30000);
+    }
     if (data) console.log(typeof data === 'string' ? data : JSON.stringify(data));
     if (stderr) console.error(stderr);
     process.exitCode = status;
@@ -114,16 +121,30 @@ test('rejects credentials, option-like IDs, missing budgets and canceled request
   await expect(revokeGatewayKey({ teamId: key.teamId, id: 'vck_fake' })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey({ ...key, teamId: 'vck_fake' })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey({ ...key, teamId: '--help' })).rejects.toMatchObject({ reason: 'invalid_request' });
+  await expect(createGatewayKey({ ...key, teamId: 'team_1&whoami' })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey({ ...key, monthlyLimitUsd: undefined })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey(key, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+async function cancelWhenHolding(control) {
+  for (let i = 0; i < 200 && !await Bun.file(join(home, 'holding')).exists(); i++) await Bun.sleep(10);
+  control.abort(Object.assign(new Error('Stopped'), { reason: 'canceled', remote: 'none' }));
+}
+
+test('an interrupted login stops without checking the account again', async () => {
+  const calls = mock([1, { loggedIn: false }], ['hold']);
+  const control = new AbortController();
+  const pending = vercelAccount(control.signal).catch(error => error);
+  await cancelWhenHolding(control);
+  expect(await pending).toMatchObject({ reason: 'canceled', remote: 'none' });
+  expect(calls()).toEqual([whoami, { argv: ['login'] }]);
 });
 
 test('an interrupted key change reports an unknown outcome without retrying', async () => {
   const calls = mock(['hold']);
   const control = new AbortController();
   const pending = createGatewayKey(key, control.signal).catch(error => error);
-  for (let i = 0; i < 100 && !await Bun.file(join(home, 'calls')).exists(); i++) await Bun.sleep(10);
-  control.abort(Object.assign(new Error('Stopped'), { reason: 'canceled', remote: 'none' }));
+  await cancelWhenHolding(control);
   expect(await pending).toMatchObject({ reason: 'canceled', remote: 'unknown' });
   expect(calls()).toHaveLength(1);
 });
