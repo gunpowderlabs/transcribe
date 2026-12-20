@@ -76,6 +76,18 @@ export function parseArgs(args, provider) {
   return result;
 }
 
+export function diagnosticCommand(args) {
+  const { tokens, positionals } = tokenize({ args, options, strict: false, tokens: true, allowPositionals: true });
+  const first = tokens.find(token => token.kind !== 'option');
+  if (first?.kind !== 'positional' || first.value !== 'doctor') return null;
+  if (positionals.length !== 1 || tokens.some(token => token.kind === 'option' &&
+      (!['help', 'json'].includes(token.name) ||
+       (token.value !== undefined && !['true', 'false'].includes(token.value))))) {
+    throw usageError('Usage: transcribe doctor [--json] [--help]');
+  }
+  return 'doctor';
+}
+
 export function outputMode(args) {
   const { values } = tokenize({ args, strict: false, options: { help: options.help, json: options.json } });
   return { help: [true, 'true'].includes(values.help), json: [true, 'true'].includes(values.json) };
@@ -89,6 +101,7 @@ export function loadCliEnv(
   cliDirectory,
   { homeEnvPath = path.join(os.homedir(), '.env.local') } = {}
 ) {
+  const inherited = process.env.AI_GATEWAY_API_KEY !== undefined;
   const projectResult = loadEnv({ path: path.join(cliDirectory, '.env') });
   const homeResult = loadEnv({ path: homeEnvPath });
 
@@ -97,6 +110,9 @@ export function loadCliEnv(
       ...(homeResult.parsed || {}),
       ...(projectResult.parsed || {}),
     },
+    keySource: inherited ? 'environment'
+      : projectResult.parsed?.AI_GATEWAY_API_KEY !== undefined ? 'CLI .env'
+      : homeResult.parsed?.AI_GATEWAY_API_KEY !== undefined ? '~/.env.local' : null,
     project: projectResult,
     home: homeResult,
   };

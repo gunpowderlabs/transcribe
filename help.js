@@ -8,9 +8,21 @@ const definitions = Object.entries(options).map(([name, spec]) => ({
 }));
 
 const summary = 'Transcribe media with Microsoft MAI-Transcribe-2.5 or export saved responses locally.';
+export const commands = {
+  doctor: {
+    path: 'transcribe doctor',
+    summary: 'Check the local installation and key presence offline.',
+    usage: 'Usage: transcribe doctor [--json] [--help]\nCheck Node.js, FFmpeg, ffprobe, provider, key presence and log access offline.',
+    resultSchema: { ok: 'boolean', status: ['ok', 'action_required'], keySource: 'string or null',
+      checks: { items: { name: 'string', status: ['pass', 'fail', 'warn'], message: 'string' } } },
+  },
+};
+
 const usage = [
   'Usage: transcribe [options] <file-or-glob>...',
   summary, '',
+  ...Object.values(commands).map(cmd => '  ' + cmd.path.padEnd(26) + cmd.summary),
+  '',
   ...definitions.map(option => {
     const alias = option.short ? option.short + ', ' : '    ';
     const hint = option.hint ? ` <${option.hint}>` : option.values?.length === 1 ? ' ' + option.values[0] : '';
@@ -28,7 +40,7 @@ const usage = [
   '  transcribe --dry-run --json "calls/*.mp3"',
   '  transcribe --format md,srt,vtt call.transcript.raw.json',
   '',
-  'Use -- before filenames that start with a dash. Use --name=value or --name value.',
+  'Use -- before filenames that start with a dash or match a command. Use --name=value or --name value.',
   'Existing exports are preserved unless forced. Forcing media can incur charges.',
   'Forcing a saved response replaces selected exports locally.',
   'JSON reports go to stdout on success or partial work and stderr on complete failure.',
@@ -42,7 +54,7 @@ const errorSchema = {
 };
 
 export const help = {
-  path: 'transcribe', summary, usage, options: definitions,
+  path: 'transcribe', summary, usage, commands, options: definitions,
   arguments: [{ name: 'file-or-glob', required: true, multiple: true, type: 'path or glob' }],
   resultSchema: {
     ok: 'boolean', status: ['ok', 'partial', 'error'], dryRun: 'boolean', totalCost: 'USD or null',

@@ -741,3 +741,48 @@ test('human previews distinguish unmeasured skips and list paths without duplica
   const plan = JSON.parse(runCli(['--dry-run', '--json', '--force', input]).stdout);
   expect(plan.results[0].changes.map(change => change.action)).toEqual(['replace', 'create']);
 });
+
+describe('doctor', () => {
+  test('checks the local setup without network, log writes or secrets', () => {
+    const preload = path.join(tmpDir, 'offline.js');
+    fs.writeFileSync(preload, 'globalThis.fetch = () => process.exit(87);');
+    const env = { AI_GATEWAY_API_KEY: 'secret-value', TRANSCRIBE_LOG_DIR: path.join(tmpDir, 'unused') };
+    const result = runCli(['--json', 'doctor'], { env, preload });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).not.toContain(env.AI_GATEWAY_API_KEY);
+    expect(fs.existsSync(env.TRANSCRIBE_LOG_DIR)).toBe(false);
+    const report = JSON.parse(result.stdout);
+    expect(report).toMatchObject({ ok: true, status: 'ok', keySource: 'environment' });
+    expect(report.checks.map(c => c.name)).toEqual(['node', 'ffmpeg', 'ffprobe', 'provider', 'credentials', 'logs']);
+    expect(report.checks.every(c => c.status === 'pass')).toBe(true);
+    const human = runCli(['doctor'], { env: { ...env, TRANSCRIBE_LOG_DIR: preload } });
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain('WARN  logs');
+    expect(human.stdout).not.toContain(env.AI_GATEWAY_API_KEY);
+  });
+
+  test('returns all failures in one report even with a broken provider', () => {
+    const preload = path.join(tmpDir, 'bad-path.js');
+    fs.writeFileSync(preload, 'process.env.PATH = "/nonexistent";');
+    const result = runCli(['doctor', '--json'], { env: { TRANSCRIBE_PROVIDER: 'obsolete' }, preload });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    const report = JSON.parse(result.stderr);
+    expect(report.ok).toBe(false);
+    expect(report.checks.filter(c => c.status === 'fail').map(c => c.name))
+      .toEqual(['node', 'ffmpeg', 'ffprobe', 'provider', 'credentials']);
+    expect(result.stderr).toContain('AI_GATEWAY_API_KEY');
+  });
+
+  test('documents the command, rejects extra inputs and respects literal filenames', () => {
+    const result = runCli(['doctor', '--help', '--json']);
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).path).toBe('transcribe doctor');
+    expect(runCli(['--help']).stdout).toContain('transcribe doctor');
+    expect(runCli(['doctor', 'recording.mp3']).status).toBe(2);
+    expect(runCli(['doctor', '--speakers']).status).toBe(2);
+    expect(JSON.parse(runCli(['--json', '--', 'doctor']).stderr).reason).toBe('no_matching_files');
+    expect(JSON.parse(runCli(['--json', '--keyterm', 'doctor', 'missing.mp3']).stderr).reason).toBe('no_matching_files');
+  });
+});

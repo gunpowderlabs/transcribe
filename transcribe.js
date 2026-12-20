@@ -7,8 +7,9 @@ import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
 import { command, failedRow, failure, problem } from './errors.js';
-import { help } from './help.js';
-import { loadCliEnv, outputMode, parseArgs } from './lib.js';
+import { commands, help } from './help.js';
+import { doctor } from './doctor.js';
+import { diagnosticCommand, loadCliEnv, outputMode, parseArgs } from './lib.js';
 import { planJobs, previewJob, runJob } from './jobs.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
@@ -91,11 +92,22 @@ function report(rows, logFile, seconds, options) {
 }
 
 async function main(args) {
-  if (outputMode(args).help) {
-    console.log(outputMode(args).json ? JSON.stringify(help) : help.usage);
+  const mode = outputMode(args);
+  const diagnostic = diagnosticCommand(args);
+  if (mode.help) {
+    const page = commands[diagnostic] ?? help;
+    console.log(mode.json ? JSON.stringify(page) : page.usage);
     return;
   }
-  loadCliEnv(root);
+  const { keySource } = loadCliEnv(root);
+  if (diagnostic === 'doctor') {
+    const report = await doctor(root, keySource, signal);
+    const print = report.ok ? console.log : receipt;
+    if (mode.json) print(JSON.stringify(report));
+    else for (const check of report.checks) print(`${check.status.toUpperCase()}  ${check.name} · ${check.message}`);
+    if (!report.ok) process.exitCode = 1;
+    return;
+  }
   const options = parseArgs(args, process.env.TRANSCRIBE_PROVIDER);
   if (options.version) {
     const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

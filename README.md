@@ -15,6 +15,7 @@ Run `transcribe --help` for the full option list. Use Node.js, Bun, FFmpeg and f
 
 | Task | Command |
 | --- | --- |
+| Check local setup offline | `transcribe doctor --json` |
 | Estimate cost without uploading | `transcribe --dry-run --json "calls/*.mp3"` |
 | Transcribe with speaker labels | `transcribe --speakers --keyterm "Atlas Sync" call.mp3` |
 | Save only text | `transcribe --no-raw-json call.mp3` |
@@ -43,15 +44,18 @@ Press Ctrl+C once to stop local work and retain completed outputs. The CLI exits
    bun install --frozen-lockfile
    ```
 
-3. Add your Gateway key to a `.env` file or `~/.env.local`:
-   ```
-   AI_GATEWAY_API_KEY=your_api_key_here
-   ```
+3. Set `AI_GATEWAY_API_KEY` in your environment or agent secret manager for uploads. The process environment takes priority, followed by `.env` beside the CLI and then `~/.env.local`. Keep secrets out of chat, command arguments and version control.
 
 4. Optionally, install globally:
    ```bash
    bun link
    ```
+
+### Check your installation
+
+Run `transcribe doctor` after installation or when changing machines. It checks Node.js, FFmpeg, ffprobe, the configured provider, Gateway key presence and log access locally. It makes no network requests and writes no files. Bun is only needed for installation and tests. A missing key prevents uploads but you can still preview and render saved responses. A log warning alone is nonfatal.
+
+Use `--json` for named checks with a status and remediation message. Success goes to stdout (exit 0) and a failed check to stderr (exit 1). Use `transcribe -- doctor` for a literal file named `doctor`.
 
 ## Audio and vocabulary
 
