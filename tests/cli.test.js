@@ -254,3 +254,26 @@ test('renders an explicit raw response without the original media', () => {
   expect(runCli([raw]).status).toBe(0);
   expect(fs.readFileSync(path.join(tmpDir, 'archived.txt'), 'utf8')).toBe('Ready?');
 });
+
+test.each([[429, 0, 2], [503, 0, 2], [401, 1, 1], [502, 1, 3]])(
+  'handles HTTP %i with bounded retries', (status, exit, attempts) => {
+    const count = path.join(tmpDir, `attempts-${status}`);
+    const preload = count + '.js';
+    fs.writeFileSync(preload, `
+      import fs from 'node:fs';
+      let n = 0;
+      globalThis.fetch = async () => {
+        fs.writeFileSync(${JSON.stringify(count)}, String(++n));
+        if (n === 1 || ${status} === 502) return new Response('error', {
+          status: ${status}, headers: { 'Retry-After': '0' },
+        });
+        return Response.json(${JSON.stringify(sample)});
+      };
+    `);
+    const result = runCli([recording(`retry-${status}.mp3`)], {
+      preload, env: { AI_GATEWAY_API_KEY: 'test' },
+    });
+    expect(result.status).toBe(exit);
+    expect(Number(fs.readFileSync(count, 'utf8'))).toBe(attempts);
+  }
+);

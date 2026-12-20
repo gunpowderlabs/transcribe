@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -57,10 +58,34 @@ function formatGatewayTranscript(result, speakers) {
     .join('\n\n');
 }
 
+async function send(request) {
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    let wait = 1000 * 2 ** attempt;
+    try {
+      response = await fetch(GATEWAY_URL, { ...request, signal: AbortSignal.timeout(600_000) });
+    } catch (error) {
+      const code = error.cause?.code ?? error.code;
+      if (attempt >= 2 || !['EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) throw error;
+      await delay(wait);
+      continue;
+    }
+    if (attempt >= 2 || ![429, 500, 502, 503, 504].includes(response.status)) return response;
+    const retry = response.headers.get('retry-after');
+    if (retry !== null) {
+      const ms = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
+      if (ms > 30_000) return response;
+      if (Number.isFinite(ms)) wait = Math.max(0, ms);
+    }
+    await response.body?.cancel();
+    await delay(wait);
+  }
+}
+
 /** Transcribe a recording through Vercel AI Gateway. */
 export async function transcribeWithGateway(filePath, { speakers, rawJson, keyterms }, apiKey) {
   const audio = await readAudio(filePath);
-  const response = await fetch(GATEWAY_URL, {
+  const response = await send({
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -85,7 +110,7 @@ export async function transcribeWithGateway(filePath, { speakers, rawJson, keyte
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     const message = body?.error?.message ?? response.statusText;
-    throw new Error(`AI Gateway transcription failed (HTTP ${response.status}): ${message}`);
+    throw Object.assign(new Error(`AI Gateway transcription failed (HTTP ${response.status}): ${message}`), { status: response.status });
   }
 
   return readTranscript(await response.json(), { speakers, rawJson });

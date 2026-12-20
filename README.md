@@ -110,3 +110,7 @@ The CLI checks every input and output path before uploading. If recordings share
 ## Recover a transcript offline
 
 If text is missing and the matching raw response exists, the CLI renders it locally. You can also pass `transcribe --speakers call.transcript.raw.json` without the recording or a key. Invalid responses fail without an upload. Keep recordings and their responses together with unique basenames.
+
+## Retry policy
+
+The CLI retries connection setup failures, HTTP 429, and HTTP 500, 502, 503, and 504 up to twice. It honors `Retry-After` up to 30 seconds and returns the error for longer waits. An interrupted response or client timeout can follow a billable request, so the CLI stops on those errors.
