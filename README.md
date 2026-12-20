@@ -2,7 +2,7 @@
 
 Turn audio and video into speaker-labeled text, Markdown, SRT or WebVTT. New transcriptions use Microsoft MAI-Transcribe-2.5 (`microsoft/mai-transcribe-2.5`) through Vercel AI Gateway. Previews and exports from saved responses run locally.
 
-[Installation](#installation) · [Grok Bot setup](#grok-bot-setup) · [Quick reference](#quick-reference) · [Upgrading from v1](#upgrade-to-20)
+[Installation](#installation) · [Sign in](#sign-in) · [Grok Bot setup](#grok-bot-setup) · [Quick reference](#quick-reference) · [Upgrading from v1](#upgrade-to-20)
 
 ## Installation
 
@@ -20,9 +20,43 @@ Keep the checkout in place. If your shell cannot find `transcribe`, add Bun's bi
 
 For an existing clone, check that `git remote -v` points to `gunpowderlabs/transcribe`. To update an older remote over HTTPS, run `git remote set-url origin https://github.com/gunpowderlabs/transcribe.git`. On a clean `master` branch, run `git pull --ff-only`, then repeat the install, link and version checks above.
 
+### Sign in
+
+For interactive setup in v2.2, run this in a terminal.
+
+```bash
+transcribe auth login
+```
+
+- **Create a key.** Install the [Vercel CLI](https://vercel.com/docs/cli) with `npm install -g vercel` if needed. Choose **Sign in with Vercel** and name the profile, for example `work`. Transcribe reuses your Vercel session or starts `vercel login`. Choose the team that should pay and a monthly limit of $5, $10, a custom whole-dollar amount, or no per-key limit. Review the team and budget before confirming creation of `transcribe-work`.
+- **Use an existing key.** Choose a saved profile, import the configured key or paste a [Gateway key](https://vercel.com/docs/ai-gateway/authentication-and-byok) into the masked prompt. Vercel only shows the secret when you create it. You can reuse a key if you saved its value. These options work without the Vercel CLI.
+
+Transcribe verifies the key before selecting the profile. The secret stays in the OS credential store (macOS Keychain, Windows Credential Manager or Linux Secret Service). Only profile names and local IDs go in `~/.config/transcribe`. Importing a key leaves the original in place.
+
+For automation or a machine without an accessible credential store, set `AI_GATEWAY_API_KEY` through your secret manager. Skip interactive login. Keep keys out of chat, command arguments and version control.
+
+### Choose which team pays
+
+For one recording, use `transcribe --profile work --speakers call.mp3`. An explicit profile takes priority over every other source. If it is unavailable, the upload stops. Without `--profile`, Transcribe checks these sources in order.
+
+1. `AI_GATEWAY_API_KEY` exported in the process environment
+2. The selected profile
+3. `.env` beside the CLI
+4. `~/.env.local`
+
+| Command | Effect |
+| --- | --- |
+| `transcribe auth status` | Verify the key a normal upload would use. |
+| `transcribe auth status --profile work` | Verify just this profile. For keys created here, show the account and team recorded at creation. |
+| `transcribe auth switch` | Pick and verify a saved profile before making it the default. An exported environment key still takes precedence. |
+| `transcribe auth logout --profile work` | Remove this local copy after confirmation. The remote key and Vercel CLI session remain valid. |
+| `transcribe auth revoke --profile work` | Disable a key created by Transcribe for every client and remove the local profile. Requires the matching Vercel account, team access and typing the profile name. |
+
+To disable a dedicated key, use `revoke` **before** logging out. After logout, manage the key in the Vercel dashboard. For a newly created key that failed verification, check `transcribe auth status --profile work` and switch to it once it works. If the outcome of a key change is unknown, check the team's Gateway keys in Vercel before trying again.
+
 ### Check your installation
 
-Version 2.1 adds two setup commands. Run them in the same environment that will process recordings.
+Run these checks in the environment that will process recordings. Add `--profile work` to both commands to check a specific profile.
 
 | Command | What it checks | Network |
 | --- | --- | --- |
@@ -30,10 +64,6 @@ Version 2.1 adds two setup commands. Run them in the same environment that will 
 | `transcribe auth status` | Whether Vercel AI Gateway accepts the configured key | One read-only request |
 
 Neither command sends audio, runs a model or writes logs. If `doctor` reports only a missing key, you can still preview recordings and export saved responses. A log warning alone is nonfatal.
-
-### Verify credentials
-
-For uploads, create a [Vercel AI Gateway API key](https://vercel.com/docs/ai-gateway/authentication-and-byok) and set `AI_GATEWAY_API_KEY` through your environment or secret manager. The CLI checks the process environment first, then `.env` beside the CLI, then `~/.env.local`. Keep the key out of chat, command arguments and version control.
 
 ```bash
 transcribe doctor --json
@@ -67,10 +97,10 @@ Install https://github.com/gunpowderlabs/transcribe on your cloud computer.
 Follow the README installation steps. Keep the checkout and make transcribe
 available on PATH in future sessions. Use Microsoft through Vercel AI Gateway.
 
-Run transcribe doctor --json. If a key is needed, request AI_GATEWAY_API_KEY
+Skip interactive login. Run transcribe doctor --json. If needed, request AI_GATEWAY_API_KEY
 through the secure secret card. Keep its value out of chat, commands and logs.
 In a fresh shell, run these three checks and report the results.
-- transcribe --version         (2.1 or newer)
+- transcribe --version         (2.2 or newer)
 - transcribe doctor --json     (no failed checks)
 - transcribe auth status --json (authenticated: true)
 
@@ -84,6 +114,7 @@ Run `transcribe --help` for all options. Use `transcribe -- doctor` or `transcri
 
 | Task | Command |
 | --- | --- |
+| Sign in or reuse a key | `transcribe auth login` |
 | Check local setup offline | `transcribe doctor --json` |
 | Verify the key online | `transcribe auth status --json` |
 | Estimate cost without uploading | `transcribe --dry-run --json "calls/*.mp3"` |
