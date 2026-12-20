@@ -495,3 +495,15 @@ test('resumes a failed split without resending or rebilling the completed part',
   expect(JSON.parse(resumed.stdout).totalCost).toBeCloseTo(2 * 0.10 / 3600, 8);
   expect(fs.readdirSync(dir).some(f => f.endsWith('.partial.json'))).toBe(false);
 });
+
+test('diagnostic log failures preserve successful uploads and files', () => {
+  const logDir = recording('blocked.log');
+  const mock = gateway();
+  mock.env.TRANSCRIBE_LOG_DIR = logDir;
+  const run = runCli(['--json', recording('logged.mp3')], mock);
+  expect(run.status).toBe(0);
+  const report = JSON.parse(run.stdout);
+  expect(report.logFile).toBeNull();
+  expect(report.results[0].warnings.join(' ')).toContain('TRANSCRIBE_LOG_DIR');
+  expect(fs.readFileSync(report.results[0].files[0], 'utf8')).toBe('Ready?');
+});

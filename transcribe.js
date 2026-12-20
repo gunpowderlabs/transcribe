@@ -87,8 +87,7 @@ async function main(args) {
 
   const start = Date.now();
   const dir = process.env.TRANSCRIBE_LOG_DIR || path.join(root, 'logs');
-  const logFile = path.resolve(dir, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.log`);
-  fs.mkdirSync(dir, { recursive: true });
+  let logFile = path.resolve(dir, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.log`);
   const rows = [];
   const spinner = options.json ? null : ora();
   for (const job of jobs) {
@@ -105,6 +104,16 @@ async function main(args) {
     } else {
       spinner?.succeed(`${row.action}: ${row.files.join(', ')}`);
     }
+    if (process.env.DEBUG_LOGS !== 'true') delete row.debug;
+    if (logFile) {
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.appendFileSync(logFile, JSON.stringify({ time: new Date(), ...row }) + '\n', { mode: 0o600 });
+      } catch (error) {
+        logFile = null;
+        row.warnings.push(`Cannot write diagnostic log (${error.code}). Set TRANSCRIBE_LOG_DIR to a writable directory.`);
+      }
+    }
     if (!options.json) {
       for (const message of row.warnings) console.warn(chalk.yellow(`Warning: ${message}`));
       if (row.error && row.files.length) console.log(`Saved: ${row.files.join(', ')}`);
@@ -112,9 +121,7 @@ async function main(args) {
         console.log(`To assign speaker names, run: assign-speakers "${job.text}"`);
       }
     }
-    if (process.env.DEBUG_LOGS !== 'true') delete row.debug;
     rows.push(row);
-    fs.appendFileSync(logFile, JSON.stringify({ time: new Date(), ...row }) + '\n', { mode: 0o600 });
   }
   report(rows, logFile, (Date.now() - start) / 1000, options);
 }
