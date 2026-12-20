@@ -30,6 +30,7 @@ function runCli(args = [], { env = {}, preload } = {}) {
       AI_GATEWAY_API_KEY: '',
       TRANSCRIBE_LOG_DIR: path.join(tmpDir, 'logs'),
       TRANSCRIBE_PROVIDER: '',
+      TRANSCRIBE_COMPAT: '',
       // Force chalk to emit no color so we can match plain strings.
       FORCE_COLOR: '0',
       NO_COLOR: '1',
@@ -46,9 +47,9 @@ describe('CLI argument handling', () => {
     expect(result.stderr).toBe('');
   });
 
-  test('exits with code 1 and prints usage when given no arguments', () => {
+  test('exits with code 2 and prints usage when given no arguments', () => {
     const result = runCli([]);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(2);
     const out = result.stdout + result.stderr;
     expect(out).toContain('Please provide at least one file path');
     expect(out).toContain('Usage:');
@@ -58,9 +59,9 @@ describe('CLI argument handling', () => {
     expect(out).toContain('--version');
   });
 
-  test('exits with code 1 when only --speakers is provided', () => {
+  test('exits with code 2 when only --speakers is provided', () => {
     const result = runCli(['--speakers']);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(2);
     const out = result.stdout + result.stderr;
     expect(out).toContain('Please provide at least one file path');
   });
@@ -70,25 +71,25 @@ describe('CLI argument handling', () => {
     const result = runCli([pattern]);
     expect(result.status).toBe(1);
     const out = result.stdout + result.stderr;
-    expect(out).toContain('TRANSCRIPTION CLI (Vercel AI Gateway)');
+    expect(result.stdout).toBe('');
     expect(out).toContain('No matching files found');
   });
 
   test('rejects Deepgram before checking for matching files', () => {
     const result = runCli(['--provider', 'deepgram', 'missing.mp3']);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(2);
     expect(result.stderr).toContain('Unsupported provider "deepgram"');
   });
 
   test('rejects an AssemblyAI alias in --provider=value', () => {
     const result = runCli(['--provider=assemblyai', 'missing.mp3']);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(2);
     expect(result.stderr).toContain('Unsupported provider "assemblyai"');
   });
 
   test('rejects disabled providers set through the environment', () => {
     const result = runCli(['missing.mp3'], { env: { TRANSCRIBE_PROVIDER: 'assembly' } });
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(2);
     expect(result.stderr).toContain('Unsupported provider "assembly"');
   });
 
@@ -98,13 +99,13 @@ describe('CLI argument handling', () => {
       env: { TRANSCRIBE_PROVIDER: 'deepgram' },
     });
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain('TRANSCRIPTION CLI (Vercel AI Gateway)');
+    expect(result.stdout).toBe('');
     expect(result.stderr).toContain('No matching files found');
   });
 
-  test('exits with code 1 for an unsupported provider', () => {
+  test('exits with code 2 for an unsupported provider', () => {
     const result = runCli(['--provider', 'unknown', 'file.mp3']);
-    expect(result.status).toBe(1);
+    expect(result.status).toBe(2);
     const out = result.stdout + result.stderr;
     expect(out).toContain('Unsupported provider');
     expect(out).toContain('--provider gateway');
@@ -397,7 +398,7 @@ test('offsets caption times for each part and fails on missing timing', () => {
 });
 
 test('rejects invalid format before any upload', () => {
-  expect(runCli(['--format', 'exe', recording('unsafe.mp3')], gateway()).status).toBe(1);
+  expect(runCli(['--format', 'exe', recording('unsafe.mp3')], gateway()).status).toBe(2);
   expect(fs.existsSync(path.join(tmpDir, 'unsafe.txt'))).toBe(false);
 });
 
@@ -415,8 +416,8 @@ test('json keeps stdout parseable for success, local reuse, previews and errors'
   expect(preview.results[0].action).toBe('skip');
   expect(preview.totalCost).toBe(0);
   const missing = runCli(['--json', '--format', 'bad', input]);
-  expect(missing.status).toBe(1);
-  expect(JSON.parse(missing.stdout).error).toContain('--format');
+  expect(missing.status).toBe(2);
+  expect(JSON.parse(missing.stderr).error).toContain('--format');
   const mixed = runCli(['--json', input, recording('broken.mp3')], gateway({ text: '' }));
   expect(mixed.status).toBe(1);
   const failed = JSON.parse(mixed.stdout);
@@ -563,4 +564,26 @@ test('missing speaker labels suggest a no-charge preview with literal arguments'
   const error = JSON.parse(run.stdout || run.stderr);
   expect(error.reason).toBe('missing_speaker_labels');
   expect(error.next[0].argv).toEqual(['transcribe', '--dry-run', '--force', '--speakers', '--', fs.realpathSync(input)]);
+});
+
+test('v2 separates complete failures, paths and receipts while retaining v1 opt-in', () => {
+  const incorrect = ['--json', '--spekaers'];
+  const usage = runCli(incorrect);
+  expect(usage.status).toBe(2);
+  expect(usage.stdout).toBe('');
+  expect(JSON.parse(usage.stderr)).toMatchObject({ reason: 'unknown_option', status: 'action_required' });
+  const legacy = runCli(incorrect, { env: { TRANSCRIBE_COMPAT: '1' } });
+  expect(legacy.status).toBe(1);
+  expect(legacy.stderr).toBe('');
+  expect(JSON.parse(legacy.stdout).ok).toBe(false);
+  const input = recording('pipes.mp3');
+  const bad = runCli(['--json', input], gateway({ text: '' }));
+  expect(bad.stdout).toBe('');
+  expect(JSON.parse(bad.stderr).reason).toBe('no_speech');
+  const ok = runCli([input], gateway());
+  expect(ok.stdout.trim().split('\n')).toEqual(['pipes.txt', 'pipes.transcript.raw.json']
+    .map(name => path.join(fs.realpathSync(tmpDir), name)));
+  expect(ok.stderr).toContain('Log:');
+  const old = runCli([input], { env: { TRANSCRIBE_COMPAT: '1' } });
+  expect(old.stdout).toContain('Minutes');
 });

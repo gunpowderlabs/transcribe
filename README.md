@@ -2,6 +2,13 @@
 
 A command-line tool for batch transcribing recordings with Microsoft MAI-Transcribe-2.5 (`microsoft/mai-transcribe-2.5`) through Vercel AI Gateway. This is the only transcription route.
 
+## Upgrade to 2.0
+
+- Successful runs print one absolute file path per line to stdout. Progress, warnings, and receipts go to stderr. A preview prints its plan to stdout.
+- With `--json`, read one document. Success and partial results go to stdout. A complete failure goes to stderr. Check the exit code even when stdout contains a report.
+- Exit 0 means success, 1 means an operational failure or partial batch, and 2 means missing input or invalid syntax. Unknown options now fail before file matching. Use `--` before filenames beginning with a dash.
+- During 2.x, set `TRANSCRIBE_COMPAT=1` to keep the previous report streams, human table on stdout and exit 1 for usage errors while migrating scripts. Safety checks still apply.
+
 ## Quick reference
 
 Run `transcribe --help` for the full option list. Use Node.js, Bun, FFmpeg and ffprobe. Run `bun run ci` to test with synthetic audio and mock responses.
@@ -94,7 +101,7 @@ Select one or more formats with `--format txt,md,srt,vtt`. Without the option th
 
 ## Read results in scripts
 
-`transcribe --json --dry-run "calls/*.mp3"` prints one JSON document. Check `ok` and the exit status. Each entry in `results` includes `input`, `action`, `files`, `duration` in seconds, `cost` in USD, and `warnings`. Actions are `transcribe`, `render`, `skip` or `failed`. The report includes `error` on failure and `totalCost` for successful batches. Failed batches report a null total because some requests may have been billed.
+`transcribe --json --dry-run "calls/*.mp3"` prints one JSON document. Check `ok` and the exit status. Each entry in `results` includes `input`, `action`, `files`, `duration` in seconds, `cost` in USD, and `warnings`. Actions are `transcribe`, `render`, `skip` or `failed`. Each failed row has a string `error` and a structured `problem`. Use `reason`, `retryable`, optional `requestId`, `retryAfter` in seconds and `next[].argv` for recovery. A complete failure includes these fields at the top level and `totalCost` for successful batches. Failed batches report a null total because some requests may have been billed.
 
 ## License
 
