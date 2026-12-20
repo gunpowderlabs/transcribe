@@ -49,6 +49,13 @@ test('a verified profile survives a new process and the index contains no key', 
   expect(cli(['auth', 'login', '--profile', 'work'], { answers: ['manual'] }).reason).toBe('profile_exists');
 });
 
+test('an unusable optional home file does not block login or exported credentials', () => {
+  fs.mkdirSync(path.join(home, '.env.local'));
+  expect(cli(['auth', 'status']).reason).toBe('missing_credentials');
+  expect(manual('personal').authenticated).toBe(true);
+  expect(cli(['auth', 'status'], { expected: 'shell', envKey: 'shell' }).authenticated).toBe(true);
+});
+
 test('legacy home credentials warn only when used and can be disabled', () => {
   fs.writeFileSync(path.join(home, '.env.local'), 'AI_GATEWAY_API_KEY=do-not-print\nTRANSCRIBE_PROVIDER=old\n');
   const expected = 'do-not-print';

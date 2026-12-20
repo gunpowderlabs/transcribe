@@ -189,6 +189,9 @@ test('the CLI .env supplies only supported settings without exporting secrets to
     expect(env).toEqual({ TRANSCRIBE_PROVIDER: 'gateway', TRANSCRIBE_LOG_DIR: 'logs' });
     env.AI_GATEWAY_API_KEY = 'explicit';
     expect(loadCliEnv(dir, env)).toEqual({ keySource: 'environment', secret: 'explicit' });
+    fs.unlinkSync(path.join(dir, '.env'));
+    fs.mkdirSync(path.join(dir, '.env'));
+    expect(loadCliEnv(dir, env)).toEqual({ keySource: 'environment', secret: 'explicit' });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

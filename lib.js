@@ -125,7 +125,7 @@ function readSettings(file) {
   try {
     return parse(fs.readFileSync(file));
   } catch (error) {
-    if (error.code === 'ENOENT') return {};
+    if (['ENOENT', 'EACCES', 'EPERM', 'EISDIR'].includes(error.code)) return {};
     throw error;
   }
 }
