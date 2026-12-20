@@ -15,10 +15,11 @@ export function problem(error, beforeWork = false) {
     : status ? 'gateway_rejected' : error.syscall ? 'file_error' : 'operation_failed');
   const message = error instanceof SyntaxError ? 'Invalid JSON. Check the saved response or checkpoint.' : error.message;
   return {
-    status: beforeWork ? 'action_required' : 'error', reason, message, retryable,
+    status: beforeWork && reason !== 'canceled' ? 'action_required' : 'error', reason, message, retryable,
     next: error.next ?? (usage ? [command(['transcribe', '--help'])] : []),
     requestId, retryAfter,
-    data: { httpStatus: status, remote: reason === 'unknown_outcome' ? 'unknown' : undefined },
+    data: { httpStatus: status, remote: error.remote ?? (reason === 'unknown_outcome' ? 'unknown' : undefined),
+      completedParts: error.completedParts },
   };
 }
 

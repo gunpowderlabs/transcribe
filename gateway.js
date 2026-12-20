@@ -29,20 +29,30 @@ function unknownOutcome() {
   });
 }
 
-async function send(request, progress) {
+function interrupted(signal) {
+  const error = signal.reason;
+  error.remote = 'unknown';
+  error.message += ' Gateway completion is unknown. Check activity before retrying.';
+  return error;
+}
+
+async function send(request, progress, signal) {
   for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
     try {
-      const pending = fetch(GATEWAY_URL, { ...request, redirect: 'error', signal: AbortSignal.timeout(600_000) });
+      const timeout = AbortSignal.timeout(600_000);
+      const pending = fetch(GATEWAY_URL, { ...request, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       progress?.('Transcribing via Microsoft MAI-Transcribe-2.5');
       return await pending;
     } catch (error) {
+      if (signal?.aborted) throw interrupted(signal);
       const code = error.cause?.code ?? error.code;
       if (!['EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) throw unknownOutcome();
       if (attempt >= 2) throw Object.assign(new Error('Cannot connect to AI Gateway.'), {
         reason: 'connection_failed', retryable: true,
       });
       progress?.(`Retrying connection (${attempt + 1}/2)`);
-      await delay(1000 * 2 ** attempt);
+      await delay(1000 * 2 ** attempt, undefined, { signal });
     }
   }
 }
@@ -64,7 +74,7 @@ export async function transcribeWithGateway(filePath, options, apiKey, checkpoin
   return transcript;
 }
 
-async function requestTranscript(audio, { speakers, rawJson, keyterms, progress }, apiKey) {
+async function requestTranscript(audio, { speakers, rawJson, keyterms, progress, signal }, apiKey) {
   const response = await send({
     method: 'POST',
     headers: {
@@ -84,7 +94,7 @@ async function requestTranscript(audio, { speakers, rawJson, keyterms, progress 
         },
       },
     }),
-  }, progress);
+  }, progress, signal);
 
   const { status, headers } = response;
   const requestId = headers.get('x-vercel-id') ?? headers.get('x-request-id') ?? undefined;
@@ -101,7 +111,9 @@ async function requestTranscript(audio, { speakers, rawJson, keyterms, progress 
     }
     throw Object.assign(failure, { status, requestId });
   }
-  return response.json().catch(() => { throw Object.assign(unknownOutcome(), { requestId }); });
+  return response.json().catch(() => {
+    throw Object.assign(signal?.aborted ? interrupted(signal) : unknownOutcome(), { requestId });
+  });
 }
 
 function costOf(response) {

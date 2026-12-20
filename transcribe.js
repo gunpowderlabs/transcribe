@@ -31,6 +31,16 @@ Preview: transcribe --dry-run --json call.mp3
 Offline: transcribe --format md,srt,vtt call.transcript.raw.json
 A forced media transcription can incur charges. Existing exports are preserved unless forced.`;
 
+const controller = new AbortController();
+const { signal } = controller;
+for (const [name, code] of Object.entries({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129 })) {
+  process.on(name, () => {
+    if (signal.aborted) process.exit(code);
+    process.exitCode = code;
+    controller.abort(failure('canceled', 'Canceled locally.', { remote: 'none' }));
+  });
+}
+
 const legacy = process.env.TRANSCRIBE_COMPAT === '1';
 const receipt = legacy ? console.log : console.error;
 
@@ -90,6 +100,7 @@ async function main(args) {
   }
   if (!options.filePatterns.length) throw failure('missing_input', 'Please provide at least one file path or pattern', { usage: true });
   if (legacy && !options.json) console.log(chalk.blue('TRANSCRIPTION CLI (Vercel AI Gateway)'));
+  options.signal = signal;
   const spinner = options.json || !process.stderr.isTTY || process.env.CI ? null : ora({ discardStdin: false });
   if (!options.json) {
     options.progress = phase => {
@@ -107,10 +118,12 @@ async function main(args) {
 
 async function execute(options, spinner) {
   const jobs = await planJobs(options);
+  signal.throwIfAborted();
   if (options.dryRun) {
     const rows = [];
     for (const job of jobs) {
       const row = await previewJob(job, options);
+      signal.throwIfAborted();
       rows.push(row);
     }
     spinner?.stop();
@@ -129,15 +142,16 @@ async function execute(options, spinner) {
     options.progress?.(`${job.action}: ${job.input}`);
     let row;
     try {
+      signal.throwIfAborted();
       row = await runJob(job, options);
     } catch (error) {
-      row = failedRow({ input: job.input, files: [], duration: 0, cost: null, warnings: [] }, error);
+      row = failedRow({ input: job.input, files: [], duration: 0, cost: null, warnings: [] }, signal.reason ?? error);
     }
     spinner?.stop();
     if (row.error) {
       if (!options.json) console.error(`${job.input}: ${row.error}`);
       if (!options.json) showRecovery(row.problem);
-      process.exitCode = 1;
+      if (!signal.aborted) process.exitCode = 1;
     } else {
       if (!options.json) console.error(`${row.action}: ${row.files.join(', ')}`);
     }
@@ -159,12 +173,13 @@ async function execute(options, spinner) {
       }
     }
     rows.push(row);
+    if (signal.aborted) break;
   }
   report(rows, logFile, (Date.now() - start) / 1000, options);
 }
 
 main(process.argv.slice(2)).catch(error => {
-  const detail = problem(error, true);
+  const detail = problem(signal.reason ?? error, true);
   if (outputMode(process.argv.slice(2)).json) {
     receipt(JSON.stringify({ ok: false, ...detail, error: detail.message, results: [], totalCost: null }));
   } else {
@@ -172,5 +187,5 @@ main(process.argv.slice(2)).catch(error => {
     showRecovery(detail);
     if (legacy || error.usage) receipt(usage);
   }
-  process.exitCode = error.usage && !legacy ? 2 : 1;
+  if (!signal.aborted) process.exitCode = error.usage && !legacy ? 2 : 1;
 });

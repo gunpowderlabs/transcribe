@@ -9,11 +9,11 @@ const types = { '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.opus': 'audio/ogg
 const maxBytes = 64 * 1024 * 1024;
 const hour = 3_600_000;
 
-export async function durationMs(file) {
+export async function durationMs(file, signal) {
   const { stdout } = await run('ffprobe', [
     '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=duration:format=duration',
     '-of', 'json', path.resolve(file),
-  ]);
+  ], { signal });
   const { streams, format } = JSON.parse(stdout);
   const seconds = Number(streams?.[0]?.duration) || Number(format?.duration);
   if (!streams?.length || !Number.isFinite(seconds) || seconds <= 0) {
@@ -22,7 +22,7 @@ export async function durationMs(file) {
   return Math.round(seconds * 1000);
 }
 
-async function encode(file, start, length) {
+async function encode(file, start, length, signal) {
   const directory = await mkdtemp(path.join(tmpdir(), 'transcribe-audio-'));
   const audioPath = path.join(directory, 'audio.mp3');
   try {
@@ -30,9 +30,9 @@ async function encode(file, start, length) {
       '-nostdin', '-loglevel', 'error', '-ss', String(start / 1000), '-i', path.resolve(file),
       ...(length ? ['-t', String(length / 1000)] : []),
       '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-b:a', '48k', audioPath,
-    ]);
+    ], { signal });
     if ((await stat(audioPath)).size > maxBytes) throw new Error('Encoded audio too large. Check duration with ffprobe.');
-    return { audio: await readFile(audioPath, 'base64'), mediaType: 'audio/mpeg' };
+    return { audio: await readFile(audioPath, { encoding: 'base64', signal }), mediaType: 'audio/mpeg' };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -60,10 +60,11 @@ export function planParts(duration, checkpoint) {
   return parts;
 }
 
-export async function submitAudio(file, submit, checkpoint, { progress }) {
+export async function submitAudio(file, submit, checkpoint, { progress, signal }) {
   const type = types[path.extname(file).toLowerCase()];
   const large = (await stat(file)).size > maxBytes;
-  const duration = await durationMs(file).catch(error => {
+  const duration = await durationMs(file, signal).catch(error => {
+    signal?.throwIfAborted();
     if (large) throw error;
     return null;
   });
@@ -71,6 +72,7 @@ export async function submitAudio(file, submit, checkpoint, { progress }) {
 
   const resumed = new Set();
   async function part({ start, length, depth, saved }, label) {
+    signal?.throwIfAborted();
     const id = `${start}:${length}`;
     if (saved) {
       progress?.(`Reusing completed part ${label}`);
@@ -80,8 +82,8 @@ export async function submitAudio(file, submit, checkpoint, { progress }) {
     }
     progress?.(`Preparing part ${label}`);
     const media = type && !large && !depth && duration <= hour
-      ? { audio: await readFile(file, 'base64'), mediaType: type }
-      : await encode(file, start, length);
+      ? { audio: await readFile(file, { encoding: 'base64', signal }), mediaType: type }
+      : await encode(file, start, length, signal);
     try {
       progress?.(`Uploading part ${label}`);
       const response = await submit(media);
@@ -97,6 +99,15 @@ export async function submitAudio(file, submit, checkpoint, { progress }) {
     }
   }
   const parts = planParts(duration, checkpoint);
-  for (const [index, item] of parts.entries()) await part(item, `${index + 1}/${parts.length}`);
+  try {
+    for (const [index, item] of parts.entries()) await part(item, `${index + 1}/${parts.length}`);
+  } catch (error) {
+    const cause = signal?.reason ?? error;
+    if (checkpoint && chunks.length) {
+      cause.completedParts = chunks.length;
+      cause.message += ` ${chunks.length} completed parts saved. Keep the checkpoint to resume.`;
+    }
+    throw cause;
+  }
   return { duration, resumed, result: chunks.length === 1 ? chunks[0].response : { chunks } };
 }

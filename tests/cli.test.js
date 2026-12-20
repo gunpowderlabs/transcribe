@@ -599,3 +599,60 @@ test('progress names phases on stderr and stays silent in JSON mode', () => {
   expect(machine.status).toBe(0);
   expect(machine.stderr).toBe('');
 });
+
+test.each([['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]])(
+  'handles %s during a request without starting another recording', (signal, code) => {
+    const input = recording(signal + '.mp3');
+    const count = input + '.count';
+    const preload = input + '.mjs';
+    fs.writeFileSync(preload, `
+      import fs from 'node:fs';
+      globalThis.fetch = async (_, {signal}) => {
+        fs.appendFileSync(${JSON.stringify(count)}, 'x');
+        process.kill(process.pid, '${signal}');
+        return new Promise((_, reject) => {
+          const guard = setTimeout(() => reject(new Error('not aborted')), 1500);
+          signal.addEventListener('abort', () => { clearTimeout(guard); reject(signal.reason); });
+        });
+      };
+    `);
+    const run = spawnSync('node', ['--import', preload, CLI_PATH, '--json', input, recording(signal + '-next.mp3')], {
+      encoding: 'utf8', timeout: 5000,
+      env: { ...process.env, TRANSCRIBE_COMPAT: '', TRANSCRIBE_LOG_DIR: tmpDir, AI_GATEWAY_API_KEY: 'mock' },
+    });
+    expect(run.status).toBe(code);
+    expect(run.stdout).toBe('');
+    expect(JSON.parse(run.stderr)).toMatchObject({ reason: 'canceled', data: { remote: 'unknown' } });
+    expect(fs.readFileSync(count, 'utf8')).toBe('x');
+  }
+);
+
+test('Ctrl+C preserves completed chunks and earlier results in a partial batch', () => {
+  const input = path.join(tmpDir, 'cancel.wav');
+  expect(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '4', input]).status).toBe(0);
+  const preload = input + '.mjs';
+  fs.writeFileSync(preload, `
+    let n = 0;
+    globalThis.fetch = async (_, {signal}) => {
+      if (++n === 1) return new Response('', { status: 413 });
+      if (n === 2) return Response.json(${JSON.stringify(sample)});
+      process.kill(process.pid, 'SIGINT');
+      return new Promise((_, reject) => {
+        const guard = setTimeout(() => reject(new Error('not aborted')), 1500);
+        signal.addEventListener('abort', () => { clearTimeout(guard); reject(signal.reason); });
+      });
+    };`);
+  const existing = recording('done.mp3');
+  fs.writeFileSync(path.join(tmpDir, 'done.txt'), 'Already saved.');
+  const run = spawnSync('node', ['--import', preload, CLI_PATH, '--json', existing, input], {
+    encoding: 'utf8', timeout: 5000,
+    env: { ...process.env, TRANSCRIBE_LOG_DIR: tmpDir, AI_GATEWAY_API_KEY: 'mock' },
+  });
+  expect(run.status).toBe(130);
+  expect(run.stderr).toBe('');
+  const partial = JSON.parse(run.stdout);
+  expect(partial.status).toBe('partial');
+  expect(partial.results[0].action).toBe('skip');
+  expect(partial.results[1].problem.data).toMatchObject({ completedParts: 1, remote: 'unknown' });
+  expect(JSON.parse(runCli(['--json', '--dry-run', input]).stdout).results[0].uploadSeconds).toBe(2);
+});

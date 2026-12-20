@@ -12,9 +12,9 @@ function markerFor(text) {
   return path.join(path.dirname(text), '.' + path.basename(text, '.txt') + '.source');
 }
 
-async function fingerprint(input) {
+async function fingerprint(input, signal) {
   const hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(input)) hash.update(chunk);
+  for await (const chunk of fs.createReadStream(input, { signal })) hash.update(chunk);
   return createHash('sha256').update(input).digest('hex') + ':' + hash.digest('hex');
 }
 
@@ -33,7 +33,7 @@ export async function planJobs(options) {
   const inputs = new Set();
   for (const pattern of options.filePatterns) {
     const files = fs.existsSync(pattern) && fs.statSync(pattern).isFile()
-      ? [pattern] : await glob(pattern, { nodir: true });
+      ? [pattern] : await glob(pattern, { nodir: true, signal: options.signal });
     if (!files.length) throw failure('no_matching_files', `No matching files found for ${pattern}`);
     for (const file of files) inputs.add(fs.realpathSync(file));
   }
@@ -73,7 +73,7 @@ export async function planJobs(options) {
       throw failure('output_collision', `Output collision at ${text}. Choose another output directory.`);
     }
     options.progress?.(`Preparing ${input}`);
-    const source = marker ? await fingerprint(input) : null;
+    const source = marker ? await fingerprint(input, options.signal) : null;
     checkSource(marker, source, options.force);
     if (reuseAdjacent) {
       if (!fs.lstatSync(raw).isFile()) throw failure('unsafe_path', `Unsafe response path: ${raw}`);
@@ -184,7 +184,7 @@ export async function previewJob(job, options) {
     return plan;
   }
   if (options.rawJson) files.push(raw);
-  const duration = await durationMs(input);
+  const duration = await durationMs(input, options.signal);
   const parts = planParts(duration, checkpointFor(job, options));
   const remaining = parts.filter(part => !part.saved);
   const uploadSeconds = remaining.reduce((total, part) => total + part.length, 0) / 1000;
