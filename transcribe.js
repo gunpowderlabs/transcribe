@@ -18,6 +18,7 @@ const usage = `Usage: transcribe [options] recording.mp3 "calls/*.mp3"
   --raw-json            Save the response with word timestamps (default)
   --no-raw-json         Save only the text transcript
   --keyterm <phrase>    Supply a vocabulary hint (repeatable)
+  --output-dir <dir>    Write transcripts to this directory
   --version             Print the CLI version`;
 
 function report(rows, logFile, seconds) {

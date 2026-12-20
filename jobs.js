@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { glob } from 'glob';
 import { deriveOutputPath } from './lib.js';
 import { readTranscript, transcribeWithGateway } from './gateway.js';
@@ -14,26 +14,41 @@ export async function planJobs(options) {
     for (const file of files) inputs.add(fs.realpathSync(file));
   }
 
+  let outputDir = options.outputDir;
+  if (outputDir && fs.existsSync(outputDir)) {
+    if (!fs.statSync(outputDir).isDirectory()) throw new Error(`Not a directory: ${outputDir}`);
+    outputDir = fs.realpathSync(outputDir);
+  }
   const reserved = new Set([...inputs].map(file => file.toLowerCase()));
   const jobs = [];
   for (const input of inputs) {
     const fromRaw = input.endsWith('.transcript.raw.json');
-    const text = fromRaw ? input.slice(0, -'.transcript.raw.json'.length) + '.txt' : deriveOutputPath(input);
-    const raw = text.slice(0, -4) + '.transcript.raw.json';
-    for (const file of fromRaw ? [text] : [text, raw]) {
+    const sourceText = fromRaw ? input.slice(0, -'.transcript.raw.json'.length) + '.txt' : deriveOutputPath(input);
+    const text = outputDir ? path.join(outputDir, path.basename(sourceText)) : sourceText;
+    const raw = fromRaw ? input : text.slice(0, -4) + '.transcript.raw.json';
+    const marker = text === sourceText ? null : path.join(outputDir, '.' + path.basename(text, '.txt') + '.source');
+    const targets = fromRaw ? [text] : [text, raw];
+    if (marker) targets.push(marker);
+    for (const file of targets) {
       const key = file.toLowerCase();
       if (reserved.has(key)) throw new Error(`Output collision at ${file}. Rename the recordings.`);
       reserved.add(key);
       const stat = fs.lstatSync(file, { throwIfNoEntry: false });
       if (stat && !stat.isFile()) throw new Error(`Unsafe output path: ${file}`);
     }
-    jobs.push({ input, text, raw, fromRaw });
+    const source = createHash('sha256').update(input).digest('hex');
+    if (marker && (fs.existsSync(marker)
+      ? fs.readFileSync(marker, 'utf8') !== source
+      : targets.some(file => fs.existsSync(file)))) {
+      throw new Error(`Output collision at ${text}. Choose another output directory.`);
+    }
+    jobs.push({ input, text, raw, fromRaw, marker, source });
   }
   return jobs.map(job => ({ ...job, action: decide(job) }));
 }
 
-function decide({ input, text, raw, fromRaw }) {
-  if (!fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
+function decide({ input, text, raw, fromRaw, marker }) {
+  if (!marker && !fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
     const dir = path.dirname(input);
     const sibling = fs.readdirSync(dir).some(name =>
       /\.(mp3|wav|flac|opus|ogg|aac|m4[abv]|mp4|mov|webm|mkv|avi|aiff?|wma)$/i.test(name) &&
@@ -68,10 +83,12 @@ export async function runJob(job, options) {
     return row;
   }
 
+  fs.mkdirSync(path.dirname(text), { recursive: true });
   const local = action === 'render';
   const result = local
     ? readTranscript(JSON.parse(fs.readFileSync(raw, 'utf8')), options)
     : await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY);
+  if (job.marker && !fs.existsSync(job.marker)) publish(job.marker, job.source);
   if (local) {
     files.push(raw);
   } else if (options.rawJson) {

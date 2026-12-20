@@ -120,3 +120,7 @@ The CLI retries connection setup failures, HTTP 429, and HTTP 500, 502, 503, and
 Install FFmpeg and ffprobe for duration checks and automatic splitting. The CLI uses a local 64 MiB threshold to avoid buffering large inputs. It converts larger files to mono MP3 and splits audio longer than one hour. On HTTP 413 it halves the rejected part, up to eight levels. It leaves the original intact.
 
 For multiple requests, the raw file contains `chunks` with each part's `offsetMilliseconds` and unmodified `response`. Rendered timings refer to the original recording. Speaker 2.1 means speaker 1 in part 2. Check identities across boundaries. A failed batch of parts can still incur charges for completed parts.
+
+## Choose an output directory
+
+Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together. The directory also holds a private `.<basename>.source` file with a hash of the source path to guard against different inputs sharing a destination. To render an existing response elsewhere, pass the raw JSON as the input.

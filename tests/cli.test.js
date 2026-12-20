@@ -313,3 +313,26 @@ test('warns when the reported duration does not cover the audio', () => {
   expect(result.status).toBe(0);
   expect(result.stderr).toContain('Check coverage');
 });
+
+test('writes under the output directory and guards repeated names', () => {
+  const out = path.join(tmpDir, 'other', 'dest');
+  const input = recording('target.mp3');
+  const args = ['--output-dir', out, input];
+  expect(runCli(args, gateway()).status).toBe(0);
+  expect(fs.existsSync(path.join(tmpDir, 'target.txt'))).toBe(false);
+  expect(fs.readFileSync(path.join(out, 'target.txt'), 'utf8')).toBe('Ready?');
+  expect(runCli(args).status).toBe(0);
+  const other = path.join(tmpDir, 'elsewhere');
+  fs.mkdirSync(other);
+  const conflict = runCli(['--output-dir', out, recording('elsewhere/target.mp3')], gateway());
+  expect(conflict.status).toBe(1);
+  expect(conflict.stderr).toContain('collision');
+});
+
+test('renders a saved response to another directory offline', () => {
+  const dest = path.join(tmpDir, 'recovered');
+  const raw = path.join(tmpDir, 'saved.transcript.raw.json');
+  fs.writeFileSync(raw, JSON.stringify(sample));
+  expect(runCli([raw, '--output-dir', dest]).status).toBe(0);
+  expect(fs.readFileSync(path.join(dest, 'saved.txt'), 'utf8')).toBe('Ready?');
+});
