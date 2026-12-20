@@ -41,10 +41,11 @@ async function readAudio(filePath) {
 
 /** Format Azure phrases using the speaker IDs in the Gateway response. */
 function formatGatewayTranscript(result, speakers) {
-  if (typeof result.text !== 'string') {
+  if (typeof result?.text !== 'string') {
     throw new Error('AI Gateway did not return transcript text.');
   }
-  if (!speakers || !result.text.trim()) return result.text;
+  if (!result.text.trim()) throw new Error('No speech returned. Review the recording.');
+  if (!speakers) return result.text;
 
   const phrases = result.providerMetadata?.azure?.phrases?.filter(phrase => phrase.text?.trim());
   if (!phrases?.some(phrase => phrase.speaker != null)) {
@@ -88,11 +89,21 @@ export async function transcribeWithGateway(filePath, { speakers, rawJson, keyte
   }
 
   const result = await response.json();
-  const gateway = result.providerMetadata?.gateway;
+  const gateway = result?.providerMetadata?.gateway;
+  const formattedText = formatGatewayTranscript(result, speakers);
+  const warnings = (result.warnings ?? []).map(w => w.message ?? JSON.stringify(w));
+  const phrases = result.providerMetadata?.azure?.phrases ?? [];
+  const speech = phrases.filter(p => p.text?.trim());
+  if (rawJson && (!speech.length || speech.some(p => !p.words?.length ||
+      p.words.some(w => !Number.isFinite(w.offsetMilliseconds) || !Number.isFinite(w.durationMilliseconds))))) {
+    warnings.push('Missing word timestamps. Review the raw response before using timing data.');
+  }
   const duration = result.durationInSeconds ?? 0;
   const model = gateway?.routing?.canonicalSlug ?? GATEWAY_MODEL;
+  if (model !== GATEWAY_MODEL) throw new Error(`Unexpected transcription model: ${model}`);
   return {
-    formattedText: formatGatewayTranscript(result, speakers),
+    formattedText,
+    warnings,
     duration,
     costInfo: {
       model,

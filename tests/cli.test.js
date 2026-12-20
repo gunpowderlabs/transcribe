@@ -174,3 +174,43 @@ describe('CLI argument handling', () => {
     expect(fs.existsSync(base + '.transcript.raw.json')).toBe(false);
   });
 });
+
+function recording(name) {
+  const file = path.join(tmpDir, name);
+  fs.writeFileSync(file, 'synthetic audio');
+  return file;
+}
+
+const sample = {
+  text: 'Ready?',
+  durationInSeconds: 2,
+  providerMetadata: {
+    gateway: { routing: { canonicalSlug: 'microsoft/mai-transcribe-2.5' } },
+    azure: { phrases: [{
+      speaker: 1, text: 'Ready?', offsetMilliseconds: 250, durationMilliseconds: 700,
+      words: [{ text: 'Ready?', offsetMilliseconds: 250, durationMilliseconds: 700 }],
+    }] },
+  },
+};
+
+function gateway(response = sample) {
+  const preload = path.join(tmpDir, 'gateway.js');
+  fs.writeFileSync(preload, `globalThis.fetch = async () => Response.json(${JSON.stringify(response)});`);
+  return { preload, env: { AI_GATEWAY_API_KEY: 'mock' } };
+}
+
+test('rejects an empty response without leaving a successful text file', () => {
+  const result = runCli([recording('empty.mp3')], gateway({ text: '  ' }));
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('No speech');
+  expect(fs.existsSync(path.join(tmpDir, 'empty.txt'))).toBe(false);
+});
+
+test('warns about missing word timestamps and forwards provider warnings', () => {
+  const result = runCli([recording('untimed.mp3')], gateway({
+    text: 'Hello', warnings: [{ message: 'Check input' }],
+  }));
+  expect(result.status).toBe(0);
+  expect(result.stdout + result.stderr).toContain('word timestamps');
+  expect(result.stdout + result.stderr).toContain('Check input');
+});

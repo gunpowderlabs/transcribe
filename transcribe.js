@@ -216,6 +216,7 @@ const transcribeFile = async (inputFilePath, options = {}) => {
     const transcriptionResult = await transcribeWithGateway(inputFilePath, options, process.env.AI_GATEWAY_API_KEY);
     const { costInfo, duration, formattedText } = transcriptionResult;
     
+    for (const warning of transcriptionResult.warnings) logger.warn(warning);
     if (options.rawJson) {
       const rawPath = outputPath.replace(/\.txt$/, '.transcript.raw.json');
       fs.writeFileSync(rawPath, JSON.stringify(transcriptionResult.rawResponse, null, 2) + '\n', { mode: 0o600 });
