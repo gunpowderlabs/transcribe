@@ -161,6 +161,7 @@ describe('CLI argument handling', () => {
     });
 
     expect(result.status).toBe(0);
+    expect(result.stdout + result.stderr).not.toContain('To assign speaker names');
     expect(fs.readFileSync(base + '.txt', 'utf8')).toBe('Speaker 1: Test transcript');
     const rawPath = base + '.transcript.raw.json';
     if (timestamps === 'word') {

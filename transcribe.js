@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
-import { command, failedRow, failure, problem } from './errors.js';
+import { failedRow, failure, problem } from './errors.js';
 import { authHelp, commands, help } from './help.js';
 import { doctor } from './doctor.js';
 import { authCommand } from './auth.js';
@@ -194,9 +194,6 @@ async function execute(options, spinner, keySource) {
     if (!options.json) {
       for (const message of row.warnings) console.warn(chalk.yellow(`Warning: ${message}`));
       if (row.error && row.files.length) receipt(`Saved: ${row.files.join(', ')}`);
-      if (options.speakers && row.action !== 'skip' && row.files.includes(job.text)) {
-        receipt(`To assign speaker names, run: ${command(['assign-speakers', job.text]).command}`);
-      }
     }
     rows.push(row);
     if (signal.aborted) break;
