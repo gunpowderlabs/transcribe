@@ -15,15 +15,14 @@ function result({ keySource, profile, managed }) {
 }
 
 async function monthlyBudget({ select, input }, context) {
-  const amount = await select({
+  const monthlyLimitUsd = await select({
     message: 'Monthly spending limit in USD',
     choices: [
       { name: '$5', value: 5 }, { name: '$10', value: 10 },
       { name: 'Custom', value: 'custom' }, { name: 'No key limit', value: 'unlimited' },
     ],
   }, context);
-  if (amount === 'unlimited') return null;
-  if (amount !== 'custom') return amount;
+  if (monthlyLimitUsd !== 'custom') return monthlyLimitUsd;
   const value = await input({
     message: 'Monthly limit in whole dollars',
     validate: text => (/^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text))) || 'Enter a whole number of at least 1.',
@@ -39,13 +38,13 @@ async function createProfile(profile, prompts, context) {
     message: `Signed in as ${username}. Which team should pay for transcription?`,
     choices: teams.map(item => ({ name: item.slug, value: item })),
   }, context);
-  const amount = await monthlyBudget(prompts, context);
+  const monthlyLimitUsd = await monthlyBudget(prompts, context);
   const name = 'transcribe-' + profile.name;
-  const budget = amount === null ? 'no key limit' : `a $${amount} monthly limit`;
+  const budget = monthlyLimitUsd === 'unlimited' ? 'no key limit' : `a $${monthlyLimitUsd} monthly limit`;
   if (!await prompts.confirm({ message: `Create ${name} for ${team.slug} with ${budget}?`, default: false }, context)) {
     throw failure('canceled', 'No key created.');
   }
-  const { id, secret } = await createGatewayKey({ teamId: team.id, name, amount }, signal);
+  const { id, secret } = await createGatewayKey({ teamId: team.id, name, monthlyLimitUsd }, signal);
   const managed = { account: username, team: team.slug, teamId: team.id, id };
   try {
     await saveProfile(profile, secret, managed);

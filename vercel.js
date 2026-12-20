@@ -102,14 +102,14 @@ export async function vercelAccount(signal) {
   return { username, teams: teams.map(({ id, slug }) => ({ id, slug })) };
 }
 
-/** Create one Gateway key with a monthly USD budget, or null for unlimited. */
-export async function createGatewayKey({ teamId, name, amount }, signal) {
+/** Omit aiGatewayQuota only when the user explicitly chooses no per-key limit. */
+export async function createGatewayKey({ teamId, name, monthlyLimitUsd }, signal) {
   if (!identifier(teamId) || typeof name !== 'string' || !name.trim() ||
-      (amount !== null && (!Number.isSafeInteger(amount) || amount < 1))) {
+      (monthlyLimitUsd !== 'unlimited' && (!Number.isSafeInteger(monthlyLimitUsd) || monthlyLimitUsd < 1))) {
     throw failure('invalid_request', 'Provide a team, key name and positive whole-dollar budget or unlimited.');
   }
   const input = { purpose: 'ai-gateway', name };
-  if (amount !== null) input.aiGatewayQuota = { limitAmount: amount, refreshPeriod: 'monthly' };
+  if (monthlyLimitUsd !== 'unlimited') input.aiGatewayQuota = { limitAmount: monthlyLimitUsd, refreshPeriod: 'monthly' };
   const { apiKey, apiKeyString } = await machine([
     'api', '/v1/api-keys', '--method', 'POST', '--scope', teamId, '--query', `teamId=${teamId}`, '--input', '-', '--raw',
   ], signal, input);
@@ -120,7 +120,7 @@ export async function createGatewayKey({ teamId, name, amount }, signal) {
   return { id: apiKey.id, secret: apiKeyString };
 }
 
-/** Revoke the exact key the caller confirmed in the selected team. */
+/** Require the caller to obtain confirmation before passing a key ID to Vercel. */
 export async function revokeGatewayKey({ teamId, id }, signal) {
   if (!identifier(teamId) || !identifier(id)) throw failure('invalid_request', 'Invalid Vercel team or Gateway key ID.');
   const result = await machine([

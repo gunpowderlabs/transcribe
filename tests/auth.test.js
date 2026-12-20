@@ -77,13 +77,13 @@ test('only an upload needs the saved key, and a missing profile cannot silently 
 const team = { id: 'team_1', slug: 'company' };
 const create = ['auth', 'login', '--profile', 'work'];
 test.each([
-  [[5], 5], [[10], 10], [['custom', '17'], 17], [['unlimited'], null],
-])('creates and verifies a dedicated team key with budget %j', (selection, amount) => {
+  [[5], 5], [[10], 10], [['custom', '17'], 17], [['unlimited'], 'unlimited'],
+])('creates and verifies a dedicated team key with budget %j', (selection, monthlyLimitUsd) => {
   const expected = 'do-not-print';
   const report = cli(create, { answers: ['create', team, ...selection, true], expected });
   expect(report).toMatchObject({ authenticated: true, account: 'tester', team: 'company', profile: 'work' });
   expect(JSON.parse(fs.readFileSync(path.join(home, 'created'), 'utf8')))
-    .toEqual({ name: 'transcribe-work', teamId: 'team_1', amount });
+    .toEqual({ name: 'transcribe-work', teamId: 'team_1', monthlyLimitUsd });
   expect(cli(['auth', 'status'], { expected })).toEqual(report);
 });
 

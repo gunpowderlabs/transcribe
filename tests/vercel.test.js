@@ -6,7 +6,7 @@ import { createGatewayKey, revokeGatewayKey, vercelAccount } from '../vercel.js'
 
 let home;
 const env = { ...process.env };
-const key = { teamId: 'team_1', name: "My key '$USER'", amount: 5 };
+const key = { teamId: 'team_1', name: "My key '$USER'", monthlyLimitUsd: 5 };
 const created = { apiKey: { id: 'key_1' }, apiKeyString: 'vck_fake' };
 const account = { username: 'alex', teams: [{ id: 'team_1', slug: 'company' }] };
 
@@ -87,7 +87,7 @@ test('creates scoped keys via JSON stdin and omits unlimited quota', async () =>
   const argv = ['api', '/v1/api-keys', '--method', 'POST', '--scope', key.teamId, '--query', 'teamId=' + key.teamId, '--input', '-', '--raw', ...flags];
   const input = { purpose: 'ai-gateway', name: key.name };
   expect(await createGatewayKey(key)).toEqual({ id: 'key_1', secret: 'vck_fake' });
-  await createGatewayKey({ ...key, amount: null });
+  await createGatewayKey({ ...key, monthlyLimitUsd: 'unlimited' });
   expect(calls()).toEqual([
     { argv, input: { ...input, aiGatewayQuota: { limitAmount: 5, refreshPeriod: 'monthly' } } },
     { argv, input },
@@ -114,7 +114,7 @@ test('rejects credentials, option-like IDs, missing budgets and canceled request
   await expect(revokeGatewayKey({ teamId: key.teamId, id: 'vck_fake' })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey({ ...key, teamId: 'vck_fake' })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey({ ...key, teamId: '--help' })).rejects.toMatchObject({ reason: 'invalid_request' });
-  await expect(createGatewayKey({ ...key, amount: undefined })).rejects.toMatchObject({ reason: 'invalid_request' });
+  await expect(createGatewayKey({ ...key, monthlyLimitUsd: undefined })).rejects.toMatchObject({ reason: 'invalid_request' });
   await expect(createGatewayKey(key, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
 });
 
