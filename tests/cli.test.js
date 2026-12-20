@@ -358,3 +358,17 @@ test('force never overwrites input or allows multiple files per target', () => {
   expect(fs.readFileSync(file, 'utf8')).toBe('synthetic audio');
   expect(runCli(['--force', recording('alias.wav'), recording('alias.mp3')], gateway()).status).toBe(1);
 });
+
+test('dry run estimates only uploads without keys, writes or requests', () => {
+  const file = path.join(tmpDir, 'estimate.wav');
+  const out = path.join(tmpDir, 'preview');
+  expect(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '36', file]).status).toBe(0);
+  const result = runCli(['--dry-run', '--output-dir', out, file], {
+    env: { TRANSCRIBE_LOG_DIR: out },
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('$0.0010');
+  expect(result.stdout).toContain(path.join(out, 'estimate.txt'));
+  expect(result.stdout).toContain(path.join(out, 'estimate.transcript.raw.json'));
+  expect(fs.existsSync(out)).toBe(false);
+});

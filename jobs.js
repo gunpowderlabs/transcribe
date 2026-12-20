@@ -3,7 +3,8 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { glob } from 'glob';
 import { deriveOutputPath } from './lib.js';
-import { readTranscript, transcribeWithGateway } from './gateway.js';
+import { durationMs } from './media.js';
+import { PRICE_PER_MINUTE, readTranscript, transcribeWithGateway } from './gateway.js';
 
 export async function planJobs(options) {
   const inputs = new Set();
@@ -79,6 +80,14 @@ function publish(file, contents, replace = false) {
   } finally {
     fs.rmSync(temp, { force: true });
   }
+}
+
+export async function previewJob({ input, text, raw, action }, options) {
+  const upload = action === 'transcribe';
+  const duration = upload ? await durationMs(input) / 1000 : 0;
+  const files = [text];
+  if (upload ? options.rawJson : fs.existsSync(raw)) files.push(raw);
+  return { input, action, files, duration, cost: duration / 60 * PRICE_PER_MINUTE, warnings: [] };
 }
 
 export async function runJob(job, options) {

@@ -3,7 +3,7 @@ import { submitAudio } from './media.js';
 
 const GATEWAY_MODEL = 'microsoft/mai-transcribe-2.5';
 const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v4/ai/transcription-model';
-const PRICE_PER_MINUTE = 0.10 / 60;
+export const PRICE_PER_MINUTE = 0.10 / 60;
 /** Format Azure phrases using the speaker IDs in the Gateway response. */
 function formatGatewayTranscript(result, speakers) {
   if (typeof result?.text !== 'string') {

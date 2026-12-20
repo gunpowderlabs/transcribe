@@ -128,3 +128,7 @@ Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together
 ## Replace existing outputs
 
 `transcribe --force call.mp3` sends a fresh, billable request. `transcribe --force call.transcript.raw.json` rerenders locally. Each replaces selected outputs after a successful response. Move previous JSON aside before forcing a text-only run. Collision checks always apply.
+
+## Preview a batch
+
+`transcribe --dry-run "calls/*.mp3"` lists the planned uploads, local renders, skips, paths and estimated cost. Only uploads count toward the estimate. The preview uses ffprobe and needs no Gateway credentials. It writes no logs or output files.

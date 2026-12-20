@@ -7,7 +7,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
 import { loadCliEnv, normalizeProvider, parseArgs } from './lib.js';
-import { planJobs, runJob } from './jobs.js';
+import { planJobs, previewJob, runJob } from './jobs.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 loadCliEnv(root);
@@ -18,6 +18,7 @@ const usage = `Usage: transcribe [options] recording.mp3 "calls/*.mp3"
   --raw-json            Save the response with word timestamps (default)
   --no-raw-json         Save only the text transcript
   --keyterm <phrase>    Supply a vocabulary hint (repeatable)
+  --dry-run             Preview uploads, local work and cost without writes
   --force               Replace outputs. Media inputs incur a new request
   --output-dir <dir>    Write transcripts to this directory
   --version             Print the CLI version`;
@@ -34,7 +35,7 @@ function report(rows, logFile, seconds) {
   }
   console.log(table.toString());
   console.log(`${rows.length} files, ${(duration / 60).toFixed(2)} minutes, $${total.toFixed(4)} estimated, ${seconds.toFixed(1)}s`);
-  console.log(`Log: ${logFile}`);
+  if (logFile) console.log(`Log: ${logFile}`);
 }
 
 async function main(args) {
@@ -49,6 +50,16 @@ async function main(args) {
   if (!options.filePatterns.length) throw new Error('Please provide at least one file path or pattern');
   console.log(chalk.blue('TRANSCRIPTION CLI (Vercel AI Gateway)'));
   const jobs = await planJobs(options);
+  if (options.dryRun) {
+    const rows = [];
+    for (const job of jobs) {
+      const row = await previewJob(job, options);
+      console.log(`${row.action} ${row.input} => ${row.files.join(', ')}`);
+      rows.push(row);
+    }
+    report(rows, null, 0);
+    return;
+  }
   if (jobs.some(job => job.action === 'transcribe') && !process.env.AI_GATEWAY_API_KEY) {
     throw new Error('Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY.');
   }

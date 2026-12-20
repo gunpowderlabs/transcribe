@@ -34,6 +34,8 @@ export function parseArgs(args) {
         throw new Error('--keyterm requires a word or phrase.');
       }
       (options.keyterms ??= []).push(term);
+    } else if (arg === '--dry-run') {
+      options.dryRun = true;
     } else if (arg === '--force') {
       options.force = true;
     } else if (arg === '--output-dir') {
