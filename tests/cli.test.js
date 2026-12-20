@@ -400,3 +400,27 @@ test('rejects invalid format before any upload', () => {
   expect(runCli(['--format', 'exe', recording('unsafe.mp3')], gateway()).status).toBe(1);
   expect(fs.existsSync(path.join(tmpDir, 'unsafe.txt'))).toBe(false);
 });
+
+test('json keeps stdout parseable for success, local reuse, previews and errors', () => {
+  const input = recording('machine.mp3');
+  const result = runCli(['--json', '--speakers', input], gateway());
+  const output = JSON.parse(result.stdout);
+  expect(result.status).toBe(0);
+  expect(output.results[0].action).toBe('transcribe');
+  expect(output.results[0].model).toBe('microsoft/mai-transcribe-2.5');
+  expect(output.results[0].files).toHaveLength(2);
+  expect(output.totalCost).toBeGreaterThan(0);
+  const preview = JSON.parse(runCli(['--json', '--dry-run', input]).stdout);
+  expect(preview.dryRun).toBe(true);
+  expect(preview.results[0].action).toBe('skip');
+  expect(preview.totalCost).toBe(0);
+  const missing = runCli(['--json', '--format', 'bad', input]);
+  expect(missing.status).toBe(1);
+  expect(JSON.parse(missing.stdout).error).toContain('--format');
+  const mixed = runCli(['--json', input, recording('broken.mp3')], gateway({ text: '' }));
+  expect(mixed.status).toBe(1);
+  const failed = JSON.parse(mixed.stdout);
+  expect(failed.results.map(r => r.action)).toEqual(['skip', 'failed']);
+  expect(failed.results[1].error).toContain('No speech');
+  expect(failed.totalCost).toBeNull();
+});

@@ -40,6 +40,8 @@ export function parseArgs(args) {
         throw new Error('--format expects txt, md, srt or vtt.');
       }
       options.formats = [...new Set([...(options.formats ?? []), ...formats])];
+    } else if (arg === '--json') {
+      options.json = true;
     } else if (arg === '--dry-run') {
       options.dryRun = true;
     } else if (arg === '--force') {

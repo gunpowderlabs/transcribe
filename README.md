@@ -136,3 +136,7 @@ Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together
 ## Export text and captions
 
 Select one or more formats with `--format txt,md,srt,vtt`. Without the option the CLI saves TXT. Each output uses the recording basename. For offline exports, run `transcribe --format md,srt,vtt --speakers call.transcript.raw.json`. Captions use timed phrases, one cue per phrase. Missing or invalid times stop subtitle generation. Existing files stay intact unless you use `--force`.
+
+## Read results in scripts
+
+`transcribe --json --dry-run "calls/*.mp3"` prints one JSON document. Check `ok` and the exit status. Each entry in `results` includes `input`, `action`, `files`, `duration` in seconds, `cost` in USD, and `warnings`. Actions are `transcribe`, `render`, `skip` or `failed`. The report includes `error` on failure and `totalCost` for successful batches. Failed batches report a null total because some requests may have been billed.

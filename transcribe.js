@@ -18,13 +18,22 @@ const usage = `Usage: transcribe [options] recording.mp3 "calls/*.mp3"
   --raw-json            Save the response with word timestamps (default)
   --no-raw-json         Omit the raw response
   --keyterm <phrase>    Supply a vocabulary hint (repeatable)
+  --json                Print one JSON report to stdout
   --format <list>       Select txt (default), md, srt, vtt. Separate with commas
   --dry-run             Preview uploads, local work and cost without writes
   --force               Replace outputs. Media inputs incur a new request
   --output-dir <dir>    Write transcripts to this directory
   --version             Print the CLI version`;
 
-function report(rows, logFile, seconds) {
+function report(rows, logFile, seconds, options) {
+  const failed = rows.some(row => row.action === 'failed');
+  if (options.json) {
+    console.log(JSON.stringify({
+      ok: !failed, dryRun: Boolean(options.dryRun), results: rows, logFile,
+      totalCost: failed ? null : rows.reduce((sum, row) => sum + row.cost, 0),
+    }));
+    return;
+  }
   const table = new Table({ head: ['File', 'Status', 'Minutes', 'Cost', 'Model'] });
   let total = 0;
   let duration = 0;
@@ -32,33 +41,35 @@ function report(rows, logFile, seconds) {
     total += row.cost;
     duration += row.duration;
     table.push([path.basename(row.input), row.action, (row.duration / 60).toFixed(2),
-      '$' + row.cost.toFixed(4), row.model ?? '-']);
+      row.cost == null ? 'unknown' : '$' + row.cost.toFixed(4), row.model ?? '-']);
   }
   console.log(table.toString());
   console.log(`${rows.length} files, ${(duration / 60).toFixed(2)} minutes, $${total.toFixed(4)} estimated, ${seconds.toFixed(1)}s`);
+  if (failed) console.error(`Failed requests may incur additional charges.`);
   if (logFile) console.log(`Log: ${logFile}`);
 }
 
 async function main(args) {
   const options = parseArgs(args);
   if (options.version) {
-    console.log(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version);
+    const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    console.log(options.json ? JSON.stringify({ version }) : version);
     return;
   }
   if (!args.some(arg => arg === '--provider' || arg.startsWith('--provider='))) {
     normalizeProvider(process.env.TRANSCRIBE_PROVIDER);
   }
   if (!options.filePatterns.length) throw new Error('Please provide at least one file path or pattern');
-  console.log(chalk.blue('TRANSCRIPTION CLI (Vercel AI Gateway)'));
+  if (!options.json) console.log(chalk.blue('TRANSCRIPTION CLI (Vercel AI Gateway)'));
   const jobs = await planJobs(options);
   if (options.dryRun) {
     const rows = [];
     for (const job of jobs) {
       const row = await previewJob(job, options);
-      console.log(`${row.action} ${row.input} => ${row.files.join(', ')}`);
+      if (!options.json) console.log(`${row.action} ${row.input} => ${row.files.join(', ')}`);
       rows.push(row);
     }
-    report(rows, null, 0);
+    report(rows, null, 0, options);
     return;
   }
   if (jobs.some(job => job.action === 'transcribe') && !process.env.AI_GATEWAY_API_KEY) {
@@ -70,31 +81,35 @@ async function main(args) {
   const logFile = path.resolve(dir, `transcribe-${new Date().toISOString().replace(/[:.]/g, '-')}-${process.pid}.log`);
   fs.mkdirSync(dir, { recursive: true });
   const rows = [];
-  const spinner = ora();
+  const spinner = options.json ? null : ora();
   for (const job of jobs) {
-    spinner.start(`${job.action}: ${job.input}`);
+    spinner?.start(`${job.action}: ${job.input}`);
     let row;
     try {
       row = await runJob(job, options);
-      spinner.succeed(`${row.action}: ${row.files.join(', ')}`);
-      for (const message of row.warnings) console.warn(chalk.yellow(`Warning: ${message}`));
-      if (options.speakers && row.action !== 'skip' && row.files.includes(job.text)) {
+      spinner?.succeed(`${row.action}: ${row.files.join(', ')}`);
+      if (!options.json) for (const message of row.warnings) console.warn(chalk.yellow(`Warning: ${message}`));
+      if (!options.json && options.speakers && row.action !== 'skip' && row.files.includes(job.text)) {
         console.log(`To assign speaker names, run: assign-speakers "${job.text}"`);
       }
     } catch (error) {
-      spinner.fail(`${job.input}: ${error.message}`);
-      row = { input: job.input, action: 'failed', error: error.message, files: [], duration: 0, cost: 0 };
+      spinner?.fail(`${job.input}: ${error.message}`);
+      row = { input: job.input, action: 'failed', error: error.message, files: [], duration: 0, cost: null, warnings: [] };
       process.exitCode = 1;
     }
     if (process.env.DEBUG_LOGS !== 'true') delete row.debug;
     rows.push(row);
     fs.appendFileSync(logFile, JSON.stringify({ time: new Date(), ...row }) + '\n', { mode: 0o600 });
   }
-  report(rows, logFile, (Date.now() - start) / 1000);
+  report(rows, logFile, (Date.now() - start) / 1000, options);
 }
 
 main(process.argv.slice(2)).catch(error => {
-  console.error(error.message);
-  console.log(usage);
+  if (process.argv.slice(2).includes('--json')) {
+    console.log(JSON.stringify({ ok: false, error: error.message, results: [], totalCost: null }));
+  } else {
+    console.error(error.message);
+    console.log(usage);
+  }
   process.exitCode = 1;
 });
