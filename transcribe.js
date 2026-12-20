@@ -87,15 +87,21 @@ async function main(args) {
     let row;
     try {
       row = await runJob(job, options);
+    } catch (error) {
+      row = { input: job.input, action: 'failed', error: error.message, files: [], duration: 0, cost: null, warnings: [] };
+    }
+    if (row.error) {
+      spinner?.fail(`${job.input}: ${row.error}`);
+      process.exitCode = 1;
+    } else {
       spinner?.succeed(`${row.action}: ${row.files.join(', ')}`);
-      if (!options.json) for (const message of row.warnings) console.warn(chalk.yellow(`Warning: ${message}`));
-      if (!options.json && options.speakers && row.action !== 'skip' && row.files.includes(job.text)) {
+    }
+    if (!options.json) {
+      for (const message of row.warnings) console.warn(chalk.yellow(`Warning: ${message}`));
+      if (row.error && row.files.length) console.log(`Saved: ${row.files.join(', ')}`);
+      if (options.speakers && row.action !== 'skip' && row.files.includes(job.text)) {
         console.log(`To assign speaker names, run: assign-speakers "${job.text}"`);
       }
-    } catch (error) {
-      spinner?.fail(`${job.input}: ${error.message}`);
-      row = { input: job.input, action: 'failed', error: error.message, files: [], duration: 0, cost: null, warnings: [] };
-      process.exitCode = 1;
     }
     if (process.env.DEBUG_LOGS !== 'true') delete row.debug;
     rows.push(row);

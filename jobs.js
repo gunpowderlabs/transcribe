@@ -119,20 +119,31 @@ export async function runJob(job, options) {
     ? readTranscript(JSON.parse(fs.readFileSync(raw, 'utf8')), options)
     : await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY);
   const pending = outputs.filter(({ file }) => options.force || !fs.existsSync(file));
-  const rendered = pending.map(({ format, file }) => ({
-    file, contents: render(format, result, options.speakers),
-  }));
-  if (job.marker && !fs.existsSync(job.marker)) publish(job.marker, job.source);
-  if (local) {
-    files.push(raw);
-  } else if (options.rawJson) {
-    publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n', options.force);
-    files.push(raw);
-  }
-  for (const { file, contents } of rendered) publish(file, contents, options.force);
-  return {
+  const saved = [];
+  const outcome = {
     ...row, duration: result.duration, warnings: result.warnings,
     cost: local ? 0 : result.costInfo.estimatedCost, model: result.costInfo.model,
     debug: result.debugMetadata,
   };
+  try {
+    if (job.marker && !fs.existsSync(job.marker)) publish(job.marker, job.source);
+    const saveRaw = !local && options.rawJson;
+    const saveResponse = () => {
+      publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n', options.force);
+      saved.push(raw);
+    };
+    if (saveRaw && !options.force) saveResponse();
+    const rendered = pending.map(({ format, file }) => ({
+      file, contents: render(format, result, options.speakers),
+    }));
+    if (saveRaw && options.force) saveResponse();
+    for (const { file, contents } of rendered) {
+      publish(file, contents, options.force);
+      saved.push(file);
+    }
+    if (local || saveRaw) files.push(raw);
+    return outcome;
+  } catch (error) {
+    return { ...outcome, action: 'failed', error: error.message, files: saved };
+  }
 }

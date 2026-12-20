@@ -436,3 +436,16 @@ test('a new export directory reuses JSON beside the input without a key', () => 
   expect(JSON.parse(result.stdout).totalCost).toBe(0);
   expect(fs.readFileSync(path.join(dir, 'reuse-output.md'), 'utf8')).toContain('Ready?');
 });
+
+test('keeps a usable paid response if a requested caption cannot be produced', () => {
+  const input = recording('partial.mp3');
+  const response = { text: 'Hello', durationInSeconds: 4 };
+  const result = runCli(['--json', '--format', 'srt', input], gateway(response));
+  expect(result.status).toBe(1);
+  const [failed] = JSON.parse(result.stdout).results;
+  expect(failed.action).toBe('failed');
+  expect(failed.files).toHaveLength(1);
+  expect(JSON.parse(fs.readFileSync(failed.files[0], 'utf8'))).toEqual(response);
+  expect(runCli([input]).status).toBe(0);
+  expect(fs.readFileSync(path.join(tmpDir, 'partial.txt'), 'utf8')).toBe('Hello');
+});
