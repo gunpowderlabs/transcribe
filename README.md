@@ -34,13 +34,13 @@ Press Ctrl+C once to stop local work and retain completed outputs. The CLI exits
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/gunpowderlabs/deepgram-transcribe.git
-   cd deepgram-transcribe
+   git clone https://github.com/gunpowderlabs/transcribe.git
+   cd transcribe
    ```
 
 2. Install dependencies:
    ```bash
-   bun install
+   bun install --frozen-lockfile
    ```
 
 3. Add your Gateway key to a `.env` file or `~/.env.local`:
