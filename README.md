@@ -106,4 +106,4 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Resume interrupted recordings
 
-For a normal split run with raw JSON enabled, the CLI saves completed parts in a private `.transcribe-*.partial.json` file. Retry with the same recording, destination, vocabulary and speaker settings to reuse those parts. The CLI removes the checkpoint when it saves the complete raw file. The preview estimates the full recording. Actual results charge only newly submitted parts. `--force` and `--no-raw-json` bypass checkpoints.
+For a normal split run with raw JSON enabled, the CLI saves completed parts in a private `.transcribe-*.partial.json` file. Retry with the same recording, destination, vocabulary and speaker settings to reuse those parts. The CLI removes the checkpoint when it saves the complete raw file. The preview validates local exports and estimates only the remaining audio. Check `resumedParts` and `uploadSeconds` in the JSON report. Actual results charge only newly submitted parts. `--force` and `--no-raw-json` bypass checkpoints.

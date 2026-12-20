@@ -38,6 +38,28 @@ async function encode(file, start, length) {
   }
 }
 
+export function planParts(duration, checkpoint) {
+  const parts = [];
+  function add(start, length, depth = 0) {
+    const saved = checkpoint?.parts[`${start}:${length}`];
+    if (saved === 'split') {
+      if (length < 2000 || depth >= 8) throw new Error('Invalid split checkpoint.');
+      const half = Math.floor(length / 2);
+      add(start, half, depth + 1);
+      add(start + half, length - half, depth + 1);
+    } else {
+      if (saved && typeof saved.text !== 'string') throw new Error('Invalid checkpoint response.');
+      parts.push({ start, length, depth, saved });
+    }
+  }
+  if (duration > hour) {
+    for (let start = 0; start < duration; start += hour) add(start, Math.min(hour, duration - start));
+  } else {
+    add(0, duration);
+  }
+  return parts;
+}
+
 export async function submitAudio(file, submit, checkpoint) {
   const type = types[path.extname(file).toLowerCase()];
   const large = (await stat(file)).size > maxBytes;
@@ -48,41 +70,28 @@ export async function submitAudio(file, submit, checkpoint) {
   const chunks = [];
 
   const resumed = new Set();
-  async function part(start, length, direct, depth = 0) {
+  async function part({ start, length, depth, saved }) {
     const id = `${start}:${length}`;
-    const saved = checkpoint?.parts[id];
-    if (saved && saved !== 'split') {
+    if (saved) {
       chunks.push({ offsetMilliseconds: start, response: saved });
       resumed.add(start);
       return;
     }
-
-    if (saved !== 'split') {
-      const media = direct
-        ? { audio: await readFile(file, 'base64'), mediaType: type }
-        : await encode(file, start, length);
-      try {
-        const response = await submit(media);
-        if (duration > hour || depth) checkpoint?.save(id, response);
-        chunks.push({ offsetMilliseconds: start, response });
-        return;
-      } catch (error) {
-        if (error.status !== 413 || !length || length < 2000 || depth >= 8) throw error;
-        checkpoint?.save(id, 'split');
-      }
+    const media = type && !large && !depth && duration <= hour
+      ? { audio: await readFile(file, 'base64'), mediaType: type }
+      : await encode(file, start, length);
+    try {
+      const response = await submit(media);
+      if (duration > hour || depth) checkpoint?.save(id, response);
+      chunks.push({ offsetMilliseconds: start, response });
+    } catch (error) {
+      if (error.status !== 413 || !length || length < 2000 || depth >= 8) throw error;
+      checkpoint?.save(id, 'split');
+      const half = Math.floor(length / 2);
+      await part({ start, length: half, depth: depth + 1 });
+      await part({ start: start + half, length: length - half, depth: depth + 1 });
     }
-    if (!length || length < 2000 || depth >= 8) throw new Error('Invalid split checkpoint.');
-    const half = Math.floor(length / 2);
-    await part(start, half, false, depth + 1);
-    await part(start + half, length - half, false, depth + 1);
   }
-
-  if (duration > hour) {
-    for (let start = 0; start < duration; start += hour) {
-      await part(start, Math.min(hour, duration - start), false);
-    }
-  } else {
-    await part(0, duration, type && !large);
-  }
+  for (const item of planParts(duration, checkpoint)) await part(item);
   return { duration, resumed, result: chunks.length === 1 ? chunks[0].response : { chunks } };
 }

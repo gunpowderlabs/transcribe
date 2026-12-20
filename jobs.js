@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { glob } from 'glob';
 import { deriveOutputPath } from './lib.js';
 import { render } from './formats.js';
-import { durationMs } from './media.js';
+import { durationMs, planParts } from './media.js';
 import { GATEWAY_MODEL, PRICE_PER_MINUTE, readTranscript, transcribeWithGateway } from './gateway.js';
 
 function markerFor(text) {
@@ -79,7 +79,17 @@ export async function planJobs(options) {
     }
     jobs.push({ input, text, raw, fromRaw, marker, source, outputs, external, checkSiblings: !external || reuseAdjacent });
   }
-  return jobs.map(job => ({ ...job, action: decide(job, options) }));
+  for (const job of jobs) {
+    job.action = decide(job, options);
+    if (job.action === 'render') {
+      const result = readTranscript(JSON.parse(fs.readFileSync(job.raw, 'utf8')), options);
+      job.local = {
+        duration: result.duration, warnings: result.warnings, costInfo: result.costInfo,
+        rendered: renderPending(job, result, options),
+      };
+    }
+  }
+  return jobs;
 }
 
 function decide({ input, text, raw, fromRaw, outputs, checkSiblings }, options) {
@@ -156,12 +166,30 @@ function checkpointFor(job, options) {
   };
 }
 
-export async function previewJob({ input, outputs, raw, action }, options) {
-  const upload = action === 'transcribe';
-  const duration = upload ? await durationMs(input) / 1000 : 0;
+function renderPending(job, result, options) {
+  return job.outputs.filter(({ file }) => options.force || !fs.existsSync(file))
+    .map(({ format, file }) => ({ file, contents: render(format, result, options.speakers) }));
+}
+
+export async function previewJob(job, options) {
+  const { input, outputs, raw, action, local } = job;
   const files = outputs.map(output => output.file);
-  if (upload ? options.rawJson : fs.existsSync(raw)) files.push(raw);
-  return { input, action, files, duration, cost: duration / 60 * PRICE_PER_MINUTE, warnings: [] };
+  const plan = { input, action, files, duration: local?.duration ?? 0, cost: 0, warnings: local?.warnings ?? [] };
+  if (action !== 'transcribe') {
+    if (fs.existsSync(raw)) files.push(raw);
+    if (local) plan.model = local.costInfo.model;
+    return plan;
+  }
+  if (options.rawJson) files.push(raw);
+  const duration = await durationMs(input);
+  const parts = planParts(duration, checkpointFor(job, options));
+  const remaining = parts.filter(part => !part.saved);
+  const uploadSeconds = remaining.reduce((total, part) => total + part.length, 0) / 1000;
+  return {
+    ...plan, model: GATEWAY_MODEL, duration: duration / 1000,
+    resumedParts: parts.length - remaining.length, uploadSeconds,
+    cost: uploadSeconds / 60 * PRICE_PER_MINUTE,
+  };
 }
 
 export async function runJob(job, options) {
@@ -176,10 +204,7 @@ export async function runJob(job, options) {
   fs.mkdirSync(path.dirname(text), { recursive: true });
   const local = action === 'render';
   const checkpoint = checkpointFor(job, options);
-  const result = local
-    ? readTranscript(JSON.parse(fs.readFileSync(raw, 'utf8')), options)
-    : await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY, checkpoint);
-  const pending = outputs.filter(({ file }) => options.force || !fs.existsSync(file));
+  const result = job.local ?? await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY, checkpoint);
   const saved = [];
   const outcome = {
     ...row, duration: result.duration, warnings: result.warnings,
@@ -197,9 +222,7 @@ export async function runJob(job, options) {
       checkpoint?.clear();
     };
     if (saveRaw && !options.force) saveResponse();
-    const rendered = pending.map(({ format, file }) => ({
-      file, contents: render(format, result, options.speakers),
-    }));
+    const rendered = job.local?.rendered ?? renderPending(job, result, options);
     if (saveRaw && options.force) saveResponse();
     for (const { file, contents } of rendered) {
       publish(file, contents, options.force);

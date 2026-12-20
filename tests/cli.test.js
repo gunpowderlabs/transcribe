@@ -489,6 +489,9 @@ test('resumes a failed split without resending or rebilling the completed part',
   const failed = runCli(args, { preload, env: { AI_GATEWAY_API_KEY: 'test' } });
   expect(failed.status).toBe(1);
   expect(fs.readdirSync(dir).some(f => f.endsWith('.partial.json'))).toBe(true);
+  const preview = JSON.parse(runCli(['--dry-run', ...args]).stdout);
+  expect(preview.results[0]).toMatchObject({ resumedParts: 1, uploadSeconds: 2, duration: 4 });
+  expect(preview.totalCost).toBeCloseTo(2 * 0.10 / 3600, 9);
   const resumed = runCli(args, gateway({ ...sample, text: 'Last' }));
   expect(resumed.status).toBe(0);
   expect(fs.readFileSync(path.join(dir, 'input.txt'), 'utf8')).toBe('Ready?\n\nLast');
@@ -522,4 +525,16 @@ test('reuse checks speaker labels and caption timing without overwriting edits',
   expect(runCli(['--speakers', input]).status).toBe(0);
   fs.writeFileSync(path.join(tmpDir, 'edited.srt'), 'no cues');
   expect(runCli(['--format', 'srt', input]).stderr).toContain('timed cues');
+});
+
+test('preflight rejects impossible local captions before any paid work', () => {
+  const raw = path.join(tmpDir, 'untimed-preview.transcript.raw.json');
+  fs.writeFileSync(raw, JSON.stringify({ text: 'No cues' }));
+  const file = recording('preflight.mp3');
+  for (const mode of [['--dry-run'], []]) {
+    const result = runCli([...mode, '--format', 'srt', file, raw], gateway());
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('timed speech');
+    expect(fs.existsSync(path.join(tmpDir, 'preflight.srt'))).toBe(false);
+  }
 });
