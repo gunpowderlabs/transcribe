@@ -3,8 +3,45 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { submitAudio } from './media.js';
 
 export const GATEWAY_MODEL = 'microsoft/mai-transcribe-2.5';
-const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v4/ai/transcription-model';
+const GATEWAY_ORIGIN = 'https://ai-gateway.vercel.sh';
+const GATEWAY_URL = GATEWAY_ORIGIN + '/v4/ai/transcription-model';
 export const PRICE_PER_MINUTE = 0.10 / 60;
+
+export async function verifyGatewayKey(apiKey, signal) {
+  if (!apiKey?.trim()) {
+    throw failure('missing_credentials', 'Set AI_GATEWAY_API_KEY in your environment or secret manager.');
+  }
+  const timeout = AbortSignal.timeout(10_000);
+  const response = await fetch(GATEWAY_ORIGIN + '/v1/credits', {
+    method: 'GET', redirect: 'error', signal: AbortSignal.any([signal, timeout]),
+    headers: { Authorization: `Bearer ${apiKey}` },
+  }).catch(() => {
+    signal.throwIfAborted();
+    if (timeout.aborted) throw failure('timeout', 'Gateway authentication check timed out. Try again.', { retryable: true });
+    throw failure('network_error', 'Could not reach AI Gateway. Check network access and retry.', { retryable: true });
+  });
+
+  // Never print account balances, response text or transport errors.
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    const { status } = response;
+    if (status === 401 || status === 403) {
+      throw failure('authentication_failed', `Gateway denied access (HTTP ${status}). Check AI_GATEWAY_API_KEY and its permissions.`, { status });
+    }
+    const limited = status === 429;
+    const retryable = limited || status >= 500 || status === 408;
+    throw failure(limited ? 'rate_limited' : 'gateway_rejected',
+      `Gateway authentication check failed (HTTP ${status}).${retryable ? ' Try again later.' : ''}`, { status, retryable });
+  }
+  const body = await response.json().catch(() => null);
+  signal.throwIfAborted();
+  if (timeout.aborted) throw failure('timeout', 'Gateway authentication check timed out. Try again.', { retryable: true });
+  if (!['string', 'number'].includes(typeof body?.balance) ||
+      !String(body.balance).trim() || !Number.isFinite(Number(body.balance))) {
+    throw failure('invalid_response', 'Unexpected Gateway response. Could not verify authentication.');
+  }
+}
+
 /** Format Azure phrases using the speaker IDs in the Gateway response. */
 function formatGatewayTranscript(result, speakers) {
   if (typeof result?.text !== 'string') {

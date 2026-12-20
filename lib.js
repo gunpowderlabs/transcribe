@@ -79,13 +79,17 @@ export function parseArgs(args, provider) {
 export function diagnosticCommand(args) {
   const { tokens, positionals } = tokenize({ args, options, strict: false, tokens: true, allowPositionals: true });
   const first = tokens.find(token => token.kind !== 'option');
-  if (first?.kind !== 'positional' || first.value !== 'doctor') return null;
-  if (positionals.length !== 1 || tokens.some(token => token.kind === 'option' &&
-      (!['help', 'json'].includes(token.name) ||
-       (token.value !== undefined && !['true', 'false'].includes(token.value))))) {
-    throw usageError('Usage: transcribe doctor [--json] [--help]');
-  }
-  return 'doctor';
+  if (first?.kind !== 'positional' || !['doctor', 'auth'].includes(first.value)) return null;
+  const auth = first.value === 'auth';
+  const validWords = auth
+    ? (positionals.length === 2 && positionals[1] === 'status') || (positionals.length === 1 && outputMode(args).help)
+    : positionals.length === 1;
+  const validFlags = tokens.every(token => token.kind === 'positional' ||
+    (token.kind === 'option' && ['help', 'json'].includes(token.name) &&
+     (token.value === undefined || ['true', 'false'].includes(token.value))));
+  const command = auth ? 'auth status' : 'doctor';
+  if (!validWords || !validFlags) throw usageError(`Usage: transcribe ${command} [--json] [--help]`);
+  return command;
 }
 
 export function outputMode(args) {

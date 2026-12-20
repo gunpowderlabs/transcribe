@@ -16,6 +16,7 @@ Run `transcribe --help` for the full option list. Use Node.js, Bun, FFmpeg and f
 | Task | Command |
 | --- | --- |
 | Check local setup offline | `transcribe doctor --json` |
+| Verify the key online | `transcribe auth status --json` |
 | Estimate cost without uploading | `transcribe --dry-run --json "calls/*.mp3"` |
 | Transcribe with speaker labels | `transcribe --speakers --keyterm "Atlas Sync" call.mp3` |
 | Save only text | `transcribe --no-raw-json call.mp3` |
@@ -55,7 +56,13 @@ Press Ctrl+C once to stop local work and retain completed outputs. The CLI exits
 
 Run `transcribe doctor` after installation or when changing machines. It checks Node.js, FFmpeg, ffprobe, the configured provider, Gateway key presence and log access locally. It makes no network requests and writes no files. Bun is only needed for installation and tests. A missing key prevents uploads but you can still preview and render saved responses. A log warning alone is nonfatal.
 
-Use `--json` for named checks with a status and remediation message. Success goes to stdout (exit 0) and a failed check to stderr (exit 1). Use `transcribe -- doctor` for a literal file named `doctor`.
+Use `--json` for named checks with a status and remediation message. Success goes to stdout (exit 0) and a failed check to stderr (exit 1). Use `transcribe -- doctor` or `transcribe -- auth` for files named after commands.
+
+### Verify credentials
+
+Run `transcribe auth status` after setting or rotating a key. It makes one authenticated [GET /v1/credits](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api#check-credit-balance) request with a 10-second timeout. It sends no audio, invokes no model and writes no logs. Output omits the key and account balances. Success confirms Gateway authentication only. Budgets and model access can still affect uploads.
+
+With `--json`, check for exit 0 and `authenticated: true` on stdout. On failure, read `reason` and `message` from stderr. For `missing_credentials` or `authentication_failed`, check the secret and its permissions. Network failures and rate limits do not establish whether a key is valid.
 
 ## Audio and vocabulary
 

@@ -47,7 +47,7 @@ export async function doctor(root, keySource, signal) {
     ? { name: 'provider', status: 'pass', message: `Vercel AI Gateway · ${GATEWAY_MODEL}` }
     : { name: 'provider', status: 'fail', message: 'Unset TRANSCRIBE_PROVIDER or set it to gateway.' });
   checks.push(process.env.AI_GATEWAY_API_KEY?.trim()
-    ? { name: 'credentials', status: 'pass', message: `AI_GATEWAY_API_KEY present in ${keySource}. Unverified offline.` }
+    ? { name: 'credentials', status: 'pass', message: `AI_GATEWAY_API_KEY present in ${keySource}. Verify with transcribe auth status.` }
     : { name: 'credentials', status: 'fail', message: 'Set AI_GATEWAY_API_KEY for uploads.' });
   checks.push(checkLogs(process.env.TRANSCRIBE_LOG_DIR || path.join(root, 'logs')));
   const ok = checks.every(check => check.status !== 'fail');

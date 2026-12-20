@@ -9,6 +9,7 @@ import Table from 'cli-table3';
 import { command, failedRow, failure, problem } from './errors.js';
 import { commands, help } from './help.js';
 import { doctor } from './doctor.js';
+import { verifyGatewayKey } from './gateway.js';
 import { diagnosticCommand, loadCliEnv, outputMode, parseArgs } from './lib.js';
 import { planJobs, previewJob, runJob } from './jobs.js';
 
@@ -100,6 +101,13 @@ async function main(args) {
     return;
   }
   const { keySource } = loadCliEnv(root);
+  if (diagnostic === 'auth status') {
+    await verifyGatewayKey(process.env.AI_GATEWAY_API_KEY, signal);
+    console.log(mode.json
+      ? JSON.stringify({ ok: true, status: 'ok', authenticated: true, keySource })
+      : `Authenticated with Vercel AI Gateway using AI_GATEWAY_API_KEY from ${keySource}.`);
+    return;
+  }
   if (diagnostic === 'doctor') {
     const report = await doctor(root, keySource, signal);
     const print = report.ok ? console.log : receipt;

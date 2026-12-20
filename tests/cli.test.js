@@ -786,3 +786,77 @@ describe('doctor', () => {
     expect(JSON.parse(runCli(['--json', '--keyterm', 'doctor', 'missing.mp3']).stderr).reason).toBe('no_matching_files');
   });
 });
+
+describe('auth status', () => {
+  const env = { AI_GATEWAY_API_KEY: 'test-private-key' };
+  function mockAuth(code) {
+    const preload = path.join(tmpDir, 'auth-mock.js');
+    fs.writeFileSync(preload, `
+      globalThis.fetch = async (url, request) => {
+        if (url !== 'https://ai-gateway.vercel.sh/v1/credits' || request.method !== 'GET' ||
+            request.headers.Authorization !== 'Bearer test-private-key' || request.body !== undefined ||
+            request.redirect !== 'error' || !request.signal) process.exit(87);
+        ${code}
+      };
+    `);
+    return preload;
+  }
+
+  test('uses a read-only request, keeps zero balances valid and prints no account data', () => {
+    const preload = mockAuth('return Response.json({ balance: "0", total_used: "1729.99" });');
+    const result = runCli(['auth', 'status', '--json'], { env, preload });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(JSON.parse(result.stdout)).toEqual({ ok: true, status: 'ok', authenticated: true, keySource: 'environment' });
+    const human = runCli(['auth', 'status'], { env, preload });
+    expect(human.stdout).toContain('Authenticated with Vercel AI Gateway');
+    expect(human.stdout).not.toContain(env.AI_GATEWAY_API_KEY);
+    expect(human.stdout).not.toContain('1729.99');
+    expect(human.stderr).toBe('');
+  });
+
+  test('missing keys, help and bad syntax never contact Gateway', () => {
+    const preload = mockAuth('process.exit(88);');
+    const result = runCli(['--json', 'auth', 'status'], { preload });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(JSON.parse(result.stderr).reason).toBe('missing_credentials');
+    const help = runCli(['auth', '--help', '--json'], { env, preload });
+    expect(JSON.parse(help.stdout).path).toBe('transcribe auth status');
+    for (const args of [[], ['login'], ['status', 'file.mp3'], ['status', '--force'], ['--', 'status']]) {
+      const bad = runCli(['auth', ...args, '--json'], { env, preload });
+      expect(bad.status).toBe(2);
+    }
+    expect(JSON.parse(runCli(['--json', '--', 'auth']).stderr).reason).toBe('no_matching_files');
+  });
+
+  test.each([
+    [401, 'authentication_failed', false],
+    [403, 'authentication_failed', false],
+    [429, 'rate_limited', true],
+    [503, 'gateway_rejected', true],
+  ])('reports HTTP %i without leaking headers or response bodies', (status, reason, retryable) => {
+    const preload = mockAuth(`return new Response(request.headers.Authorization, {
+      status: ${status}, headers: { 'x-vercel-id': request.headers.Authorization }
+    });`);
+    const result = runCli(['auth', 'status', '--json'], { env, preload });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).not.toContain(env.AI_GATEWAY_API_KEY);
+    expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, reason, retryable, data: { httpStatus: status } });
+  });
+
+  test.each([
+    ['throw new Error(request.headers.Authorization)', 'network_error'],
+    ['return new Response("not JSON")', 'invalid_response'],
+    ['return Response.json({ balance: null })', 'invalid_response'],
+    ['return Response.json({ error: request.headers.Authorization })', 'invalid_response'],
+  ])('rejects unverifiable responses (%s)', (code, reason) => {
+    const preload = mockAuth(code);
+    const result = runCli(['--json', 'auth', 'status'], { env: { ...env, TRANSCRIBE_COMPAT: '1' }, preload });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).not.toContain(env.AI_GATEWAY_API_KEY);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, reason });
+  });
+});

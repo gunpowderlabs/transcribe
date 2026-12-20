@@ -9,6 +9,12 @@ const definitions = Object.entries(options).map(([name, spec]) => ({
 
 const summary = 'Transcribe media with Microsoft MAI-Transcribe-2.5 or export saved responses locally.';
 export const commands = {
+  'auth status': {
+    path: 'transcribe auth status',
+    summary: 'Verify the Gateway key online without uploading audio.',
+    usage: 'Usage: transcribe auth status [--json] [--help]\nVerify AI_GATEWAY_API_KEY with a read-only Gateway request. No audio is sent.',
+    resultSchema: { ok: true, status: 'ok', authenticated: true, keySource: 'string' },
+  },
   doctor: {
     path: 'transcribe doctor',
     summary: 'Check the local installation and key presence offline.',
