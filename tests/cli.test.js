@@ -277,3 +277,39 @@ test.each([[429, 0, 2], [503, 0, 2], [401, 1, 1], [502, 1, 3]])(
     expect(Number(fs.readFileSync(count, 'utf8'))).toBe(attempts);
   }
 );
+
+test('splits a rejected recording, retains raw parts and isolates speaker identities', () => {
+  const file = path.join(tmpDir, 'long.wav');
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '4', file]);
+  expect(made.status).toBe(0);
+  const preload = path.join(tmpDir, 'large.js');
+  fs.writeFileSync(preload, `
+    let calls = 0;
+    globalThis.fetch = async (_, req) => {
+      if (!calls++) return new Response('large', { status: 413 });
+      if (JSON.parse(req.body).mediaType !== 'audio/mpeg') throw new Error('Expected MP3');
+      return Response.json(${JSON.stringify(sample)});
+    };
+  `);
+  const result = runCli(['--speakers', file], { preload, env: { AI_GATEWAY_API_KEY: 'test' } });
+  expect(result.status).toBe(0);
+  const base = path.join(tmpDir, 'long');
+  const data = JSON.parse(fs.readFileSync(base + '.transcript.raw.json', 'utf8'));
+  expect(data.chunks.map(c => c.offsetMilliseconds)).toEqual([0, 2000]);
+  expect(data.chunks[1].response).toEqual(sample);
+  const text = fs.readFileSync(base + '.txt', 'utf8');
+  expect(text).toContain('Speaker 1.1: Ready?');
+  expect(text).toContain('Speaker 2.1: Ready?');
+  fs.unlinkSync(base + '.txt');
+  expect(runCli(['--speakers', file]).status).toBe(0);
+  expect(fs.readFileSync(base + '.txt', 'utf8')).toBe(text);
+});
+
+test('warns when the reported duration does not cover the audio', () => {
+  const file = path.join(tmpDir, 'coverage.wav');
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '10', file]);
+  expect(made.status).toBe(0);
+  const result = runCli([file], gateway());
+  expect(result.status).toBe(0);
+  expect(result.stderr).toContain('Check coverage');
+});

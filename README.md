@@ -114,3 +114,9 @@ If text is missing and the matching raw response exists, the CLI renders it loca
 ## Retry policy
 
 The CLI retries connection setup failures, HTTP 429, and HTTP 500, 502, 503, and 504 up to twice. It honors `Retry-After` up to 30 seconds and returns the error for longer waits. An interrupted response or client timeout can follow a billable request, so the CLI stops on those errors.
+
+## Large recordings
+
+Install FFmpeg and ffprobe for duration checks and automatic splitting. The CLI uses a local 64 MiB threshold to avoid buffering large inputs. It converts larger files to mono MP3 and splits audio longer than one hour. On HTTP 413 it halves the rejected part, up to eight levels. It leaves the original intact.
+
+For multiple requests, the raw file contains `chunks` with each part's `offsetMilliseconds` and unmodified `response`. Rendered timings refer to the original recording. Speaker 2.1 means speaker 1 in part 2. Check identities across boundaries. A failed batch of parts can still incur charges for completed parts.

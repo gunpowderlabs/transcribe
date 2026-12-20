@@ -1,45 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { promisify } from 'node:util';
+import { submitAudio } from './media.js';
 
 const GATEWAY_MODEL = 'microsoft/mai-transcribe-2.5';
 const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v4/ai/transcription-model';
 const PRICE_PER_MINUTE = 0.10 / 60;
-const AUDIO_MEDIA_TYPES = {
-  '.flac': 'audio/flac',
-  '.mp3': 'audio/mpeg',
-  '.opus': 'audio/ogg',
-  '.wav': 'audio/wav',
-};
-const run = promisify(execFile);
-
-async function readAudio(filePath) {
-  const mediaType = AUDIO_MEDIA_TYPES[path.extname(filePath).toLowerCase()];
-  if (mediaType) {
-    return { audio: await readFile(filePath, 'base64'), mediaType };
-  }
-
-  const directory = await mkdtemp(path.join(tmpdir(), 'transcribe-audio-'));
-  const audioPath = path.join(directory, 'audio.mp3');
-  try {
-    await run('ffmpeg', [
-      '-nostdin', '-loglevel', 'error', '-i', path.resolve(filePath),
-      '-map', '0:a:0', '-ac', '1', '-ar', '16000', '-b:a', '48k', audioPath,
-    ]);
-    return { audio: await readFile(audioPath, 'base64'), mediaType: 'audio/mpeg' };
-  } catch (error) {
-    if (error.code === 'ENOENT') {
-      throw new Error('FFmpeg is required to convert this input to a supported audio format.');
-    }
-    throw error;
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
-
 /** Format Azure phrases using the speaker IDs in the Gateway response. */
 function formatGatewayTranscript(result, speakers) {
   if (typeof result?.text !== 'string') {
@@ -84,7 +48,16 @@ async function send(request) {
 
 /** Transcribe a recording through Vercel AI Gateway. */
 export async function transcribeWithGateway(filePath, { speakers, rawJson, keyterms }, apiKey) {
-  const audio = await readAudio(filePath);
+  const { result, duration } = await submitAudio(filePath, audio =>
+    requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey));
+  const transcript = readTranscript(result, { speakers, rawJson });
+  if (duration && Math.abs(duration - transcript.duration * 1000) > Math.max(2000, duration * 0.05)) {
+    transcript.warnings.push(`Check coverage: audio ${duration / 1000}s, Gateway ${transcript.duration}s.`);
+  }
+  return transcript;
+}
+
+async function requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey) {
   const response = await send({
     method: 'POST',
     headers: {
@@ -104,7 +77,6 @@ export async function transcribeWithGateway(filePath, { speakers, rawJson, keyte
         },
       },
     }),
-    signal: AbortSignal.timeout(10 * 60 * 1000),
   });
 
   if (!response.ok) {
@@ -113,10 +85,43 @@ export async function transcribeWithGateway(filePath, { speakers, rawJson, keyte
     throw Object.assign(new Error(`AI Gateway transcription failed (HTTP ${response.status}): ${message}`), { status: response.status });
   }
 
-  return readTranscript(await response.json(), { speakers, rawJson });
+  return response.json();
 }
 
 export function readTranscript(result, { speakers, rawJson }) {
+  if (Array.isArray(result?.chunks)) {
+    const parts = result.chunks.map(({ response, offsetMilliseconds }, index) => {
+      if (!Number.isFinite(offsetMilliseconds) || offsetMilliseconds < 0 || typeof response?.text !== 'string') {
+        throw new Error('Invalid transcript chunk.');
+      }
+      if (!response.text.trim()) return { ...response, phrases: [] };
+      const phrases = (response.providerMetadata?.azure?.phrases ?? []).map(phrase => ({
+        ...phrase,
+        speaker: phrase.speaker == null ? null : `${index + 1}.${phrase.speaker}`,
+        offsetMilliseconds: offsetMilliseconds + phrase.offsetMilliseconds,
+        words: phrase.words?.map(word => ({
+          ...word, offsetMilliseconds: offsetMilliseconds + word.offsetMilliseconds,
+        })),
+      }));
+      if (speakers && !phrases.some(p => p.text?.trim() && p.speaker != null)) {
+        throw new Error(`Missing speaker labels in part ${index + 1}.`);
+      }
+      return { ...response, phrases };
+    });
+    const routing = parts.map(p => p.providerMetadata?.gateway?.routing?.canonicalSlug);
+    if (routing.some(model => model && model !== GATEWAY_MODEL)) throw new Error('Unexpected chunk model.');
+    const merged = readTranscript({
+      text: parts.map(p => p.text).filter(Boolean).join('\n\n'),
+      durationInSeconds: parts.reduce((sum, p) => sum + (p.durationInSeconds ?? 0), 0),
+      warnings: parts.flatMap(p => p.warnings ?? []),
+      providerMetadata: { azure: { phrases: parts.flatMap(p => p.phrases) } },
+    }, { speakers, rawJson });
+    merged.rawResponse = result;
+    merged.costInfo.estimatedCost = parts.reduce((sum, p) =>
+      sum + Number(p.providerMetadata?.gateway?.cost ?? (p.durationInSeconds ?? 0) / 60 * PRICE_PER_MINUTE), 0);
+    if (speakers) merged.warnings.push('Speaker IDs are local to each part (part.speaker).');
+    return merged;
+  }
   const gateway = result?.providerMetadata?.gateway;
   const formattedText = formatGatewayTranscript(result, speakers);
   const warnings = (result.warnings ?? []).map(w => w.message ?? JSON.stringify(w));
@@ -131,6 +136,7 @@ export function readTranscript(result, { speakers, rawJson }) {
   if (model !== GATEWAY_MODEL) throw new Error(`Unexpected transcription model: ${model}`);
   return {
     formattedText,
+    phrases: speech,
     warnings,
     duration,
     costInfo: {
