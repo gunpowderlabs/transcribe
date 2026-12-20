@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { glob } from 'glob';
 import { deriveOutputPath } from './lib.js';
-import { transcribeWithGateway } from './gateway.js';
+import { readTranscript, transcribeWithGateway } from './gateway.js';
 
 export async function planJobs(options) {
   const inputs = new Set();
@@ -17,22 +17,23 @@ export async function planJobs(options) {
   const reserved = new Set([...inputs].map(file => file.toLowerCase()));
   const jobs = [];
   for (const input of inputs) {
-    const text = deriveOutputPath(input);
+    const fromRaw = input.endsWith('.transcript.raw.json');
+    const text = fromRaw ? input.slice(0, -'.transcript.raw.json'.length) + '.txt' : deriveOutputPath(input);
     const raw = text.slice(0, -4) + '.transcript.raw.json';
-    for (const file of [text, raw]) {
+    for (const file of fromRaw ? [text] : [text, raw]) {
       const key = file.toLowerCase();
       if (reserved.has(key)) throw new Error(`Output collision at ${file}. Rename the recordings.`);
       reserved.add(key);
       const stat = fs.lstatSync(file, { throwIfNoEntry: false });
       if (stat && !stat.isFile()) throw new Error(`Unsafe output path: ${file}`);
     }
-    jobs.push({ input, text, raw });
+    jobs.push({ input, text, raw, fromRaw });
   }
   return jobs.map(job => ({ ...job, action: decide(job) }));
 }
 
-function decide({ input, text, raw }) {
-  if (fs.existsSync(text) || fs.existsSync(raw)) {
+function decide({ input, text, raw, fromRaw }) {
+  if (!fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
     const dir = path.dirname(input);
     const sibling = fs.readdirSync(dir).some(name =>
       /\.(mp3|wav|flac|opus|ogg|aac|m4[abv]|mp4|mov|webm|mkv|avi|aiff?|wma)$/i.test(name) &&
@@ -44,7 +45,7 @@ function decide({ input, text, raw }) {
     if (!fs.readFileSync(text, 'utf8').trim()) throw new Error(`Empty transcript: ${text}. Review before retrying.`);
     return 'skip';
   }
-  if (fs.existsSync(raw)) throw new Error(`Review existing response: ${raw}`);
+  if (fs.existsSync(raw)) return 'render';
   return 'transcribe';
 }
 
@@ -67,15 +68,20 @@ export async function runJob(job, options) {
     return row;
   }
 
-  const result = await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY);
-  if (options.rawJson) {
+  const local = action === 'render';
+  const result = local
+    ? readTranscript(JSON.parse(fs.readFileSync(raw, 'utf8')), options)
+    : await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY);
+  if (local) {
+    files.push(raw);
+  } else if (options.rawJson) {
     publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n');
     files.push(raw);
   }
   publish(text, result.formattedText);
   return {
     ...row, duration: result.duration, warnings: result.warnings,
-    cost: result.costInfo.estimatedCost, model: result.costInfo.model,
+    cost: local ? 0 : result.costInfo.estimatedCost, model: result.costInfo.model,
     debug: result.debugMetadata,
   };
 }

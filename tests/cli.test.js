@@ -238,3 +238,19 @@ test('detects ambiguous transcript ownership across separate runs', () => {
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('collision');
 });
+
+test('recovers speaker text from saved JSON offline without changing the response', () => {
+  const raw = path.join(tmpDir, 'recover.transcript.raw.json');
+  fs.writeFileSync(raw, JSON.stringify(sample));
+  const result = runCli(['--speakers', recording('recover.mp3')]);
+  expect(result.status).toBe(0);
+  expect(fs.readFileSync(path.join(tmpDir, 'recover.txt'), 'utf8')).toBe('Speaker 1: Ready?');
+  expect(fs.readFileSync(raw, 'utf8')).toBe(JSON.stringify(sample));
+});
+
+test('renders an explicit raw response without the original media', () => {
+  const raw = path.join(tmpDir, 'archived.transcript.raw.json');
+  fs.writeFileSync(raw, JSON.stringify(sample));
+  expect(runCli([raw]).status).toBe(0);
+  expect(fs.readFileSync(path.join(tmpDir, 'archived.txt'), 'utf8')).toBe('Ready?');
+});

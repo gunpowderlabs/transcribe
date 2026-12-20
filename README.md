@@ -106,3 +106,7 @@ MIT
 Contributions are welcome! Please feel free to submit a Pull Request.
 
 The CLI checks every input and output path before uploading. If recordings share a destination, rename one of them. Empty transcripts need review. Each file is published only after the write finishes. Each run logs one JSON record per input.
+
+## Recover a transcript offline
+
+If text is missing and the matching raw response exists, the CLI renders it locally. You can also pass `transcribe --speakers call.transcript.raw.json` without the recording or a key. Invalid responses fail without an upload. Keep recordings and their responses together with unique basenames.

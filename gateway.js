@@ -88,7 +88,10 @@ export async function transcribeWithGateway(filePath, { speakers, rawJson, keyte
     throw new Error(`AI Gateway transcription failed (HTTP ${response.status}): ${message}`);
   }
 
-  const result = await response.json();
+  return readTranscript(await response.json(), { speakers, rawJson });
+}
+
+export function readTranscript(result, { speakers, rawJson }) {
   const gateway = result?.providerMetadata?.gateway;
   const formattedText = formatGatewayTranscript(result, speakers);
   const warnings = (result.warnings ?? []).map(w => w.message ?? JSON.stringify(w));
