@@ -96,7 +96,14 @@ export async function planJobs(options) {
     if (job.action !== 'transcribe') continue;
     const duration = await durationMs(job.input, options.signal);
     const checkpoint = checkpointFor(job, options);
-    job.audio = { duration, checkpoint, parts: planParts(duration, checkpoint) };
+    const parts = planParts(duration, checkpoint);
+    const chunks = parts.filter(part => part.saved)
+      .map(part => ({ offsetMilliseconds: part.start, response: part.saved }));
+    if (chunks.length === parts.length || chunks.some(chunk => chunk.response.text.trim())) {
+      const saved = readTranscript({ chunks }, options);
+      renderPending(job, saved, options);
+    }
+    job.audio = { duration, checkpoint, parts };
   }
   return jobs;
 }

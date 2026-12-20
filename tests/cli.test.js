@@ -707,3 +707,23 @@ test('invalid media anywhere in the batch stops both preview and paid work', () 
     expect(fs.existsSync(path.join(tmpDir, 'precheck.txt'))).toBe(false);
   }
 });
+
+test('a saved part without speaker data blocks the next paid part', () => {
+  const input = path.join(tmpDir, 'resume-labels.wav');
+  expect(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '4', input]).status).toBe(0);
+  const preload = input + '.js';
+  fs.writeFileSync(preload, `
+    let n = 0;
+    globalThis.fetch = async () => {
+      if (++n === 1) return new Response('', { status: 413 });
+      if (n === 2) return Response.json({ text: 'No labels' });
+      return new Response('', { status: 400 });
+    };`);
+  const args = ['--speakers', '--json', input];
+  expect(runCli(args, { preload, env: { AI_GATEWAY_API_KEY: 'mock' } }).status).toBe(1);
+  for (const mode of [['--dry-run'], []]) {
+    const retry = runCli([...mode, ...args]);
+    expect(retry.status).toBe(1);
+    expect(JSON.parse(retry.stderr).reason).toBe('missing_speaker_labels');
+  }
+});
