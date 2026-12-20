@@ -43,13 +43,16 @@ export function checkExportLabels(file, format, content, speakers) {
   const known = /^(?:\*\*)?Speaker \d+(?:\.\d+)?:/m;
   if (format === 'txt' || format === 'md') return !speakers || known.test(content);
 
-  const cues = content.split(/\r?\n\s*\r?\n/).filter(block => block.includes('-->'));
+  const blocks = content.split(/\r?\n\s*\r?\n/);
+  const cues = format === 'srt' ? blocks : blocks.filter((block, index) =>
+    !(index === 0 && /^WEBVTT(?:\s|$)/.test(block)) && !/^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(block));
   const separator = format === 'srt' ? ',' : '.';
   let previous = -1;
   let allLabeled = true;
   for (const block of cues) {
     const lines = block.split(/\r?\n/);
     const index = lines.findIndex(line => line.includes('-->'));
+    if (index < 0 || index > 1) throw failure('invalid_captions', `Invalid timed cues in ${file}.`);
     const [from, arrow, to] = lines[index].trim().split(/\s+/);
     const start = cueTime(from, separator);
     const end = cueTime(to, separator);

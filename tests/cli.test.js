@@ -690,6 +690,8 @@ test('caption reuse accepts mixed known and unknown speakers and rejects reverse
   expect(runCli(args).status).toBe(0);
   expect(JSON.parse(runCli(args).stdout).results[0].action).toBe('skip');
   const srt = path.join(tmpDir, 'mixed-cues.srt');
+  fs.appendFileSync(srt, '3\n00:00:02,000 -> 00:00:03,000\nUnlabeled cue\n');
+  expect(JSON.parse(runCli(args).stderr).reason).toBe('invalid_captions');
   fs.writeFileSync(srt, '1\n00:00:03,000 --> 00:00:01,000\nSpeaker 1: Backwards\n');
   expect(JSON.parse(runCli(args).stderr).reason).toBe('invalid_captions');
 });
