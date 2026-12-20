@@ -7,7 +7,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import Table from 'cli-table3';
 import { command, failedRow, failure, problem } from './errors.js';
-import { commands, help } from './help.js';
+import { authHelp, commands, help } from './help.js';
 import { doctor } from './doctor.js';
 import { authCommand } from './auth.js';
 import { credential } from './profiles.js';
@@ -97,7 +97,7 @@ async function main(args) {
   const mode = outputMode(args);
   const diagnostic = diagnosticCommand(args);
   if (mode.help) {
-    const page = commands[diagnostic?.command] ?? help;
+    const page = diagnostic?.command === 'auth' ? authHelp : commands[diagnostic?.command] ?? help;
     console.log(mode.json ? JSON.stringify(page) : page.usage);
     return;
   }

@@ -20,6 +20,16 @@ export const commands = {
     usage: 'Usage: transcribe auth status [--profile name] [--json] [--help]\nVerify the active key with a read-only Gateway request. No audio is sent.',
     resultSchema: { ok: true, status: 'ok', authenticated: true, keySource: 'string', profile: 'string?', account: 'string?', team: 'string?' },
   },
+  'auth switch': {
+    path: 'transcribe auth switch',
+    summary: 'Verify and select a saved profile.',
+    usage: 'Usage: transcribe auth switch [--profile name] [--json] [--help]\nSelect a saved profile. An exported AI_GATEWAY_API_KEY still takes precedence.',
+  },
+  'auth logout': {
+    path: 'transcribe auth logout',
+    summary: 'Forget a profile on this device. Its remote key stays valid.',
+    usage: 'Usage: transcribe auth logout [--profile name] [--json] [--help]\nConfirm removal of the local credential. This leaves the Vercel CLI signed in.',
+  },
   doctor: {
     path: 'transcribe doctor',
     summary: 'Check the local installation and key presence offline.',
@@ -29,10 +39,17 @@ export const commands = {
   },
 };
 
+const commandList = entries => Object.values(entries).map(cmd => '  ' + cmd.path.padEnd(26) + cmd.summary);
+const authCommands = Object.fromEntries(Object.entries(commands).filter(([name]) => name.startsWith('auth ')));
+export const authHelp = {
+  path: 'transcribe auth', commands: authCommands,
+  usage: ['Usage: transcribe auth <command> [--profile name] [--json]', '', ...commandList(authCommands)].join('\n'),
+};
+
 const usage = [
   'Usage: transcribe [options] <file-or-glob>...',
   summary, '',
-  ...Object.values(commands).map(cmd => '  ' + cmd.path.padEnd(26) + cmd.summary),
+  ...commandList(commands),
   '',
   ...definitions.map(option => {
     const alias = option.short ? option.short + ', ' : '    ';

@@ -21,7 +21,7 @@ function cli(args, scenario = {}) {
   expect(output).not.toContain('do-not-print');
   const data = JSON.parse(child.stdout || child.stderr);
   const failures = { invalid_option: 2, canceled: 130 };
-  expect(child.status).toBe(data.ok ? 0 : failures[data.reason] ?? 1);
+  expect(child.status).toBe(data.ok || data.path ? 0 : failures[data.reason] ?? 1);
   return data;
 }
 
@@ -100,4 +100,39 @@ test('a newly created key can be recovered after verification fails without repl
   expect(cli(['auth', 'status'], { expected: 'previous' }).profile).toBe('old');
   expect(cli(['auth', 'status', '--profile', 'work'], { expected }).team).toBe('company');
   expect(cli(create, { answers: ['create'] }).reason).toBe('profile_exists');
+});
+
+test('switching verifies before activation and reports an environment override', () => {
+  manual('one', 'first');
+  manual('two', 'second');
+  const select = ['auth', 'switch', '--profile', 'one'];
+  expect(cli(select, { expected: 'first', deny: true }).reason).toBe('authentication_failed');
+  expect(cli(['auth', 'status'], { expected: 'second' }).profile).toBe('two');
+  const report = cli(select, { expected: 'first', envKey: 'external' });
+  expect(report.warning).toContain('--profile one');
+  expect(cli(['auth', 'status'], { expected: 'first' }).profile).toBe('one');
+  expect(cli(['auth', 'login'], { answers: ['saved', 'two'], expected: 'second' }).profile).toBe('two');
+});
+
+test('logout removes only the confirmed profile, never the remote key or the shell credential', () => {
+  manual('one', 'first');
+  manual('two', 'second');
+  const logout = ['auth', 'logout'];
+  expect(cli(logout, { answers: ['two', false] }).reason).toBe('canceled');
+  expect(cli(['auth', 'status'], { expected: 'second' }).profile).toBe('two');
+  expect(cli(logout, { answers: ['two', true] })).toMatchObject({ removed: true, revoked: false, profile: 'two' });
+  expect(cli(['auth', 'status']).reason).toBe('missing_credentials');
+  expect(cli(['auth', 'switch'], { answers: ['one'], expected: 'first' }).profile).toBe('one');
+  expect(cli([...logout, '--profile', 'one'], { answers: [true] }).removed).toBe(true);
+  expect(fs.readdirSync(home).filter(name => name.startsWith('test-key-'))).toEqual([]);
+  expect(cli(logout, { envKey: 'external' }).reason).toBe('profile_not_found');
+  expect(cli(['auth', 'status'], { expected: 'external', envKey: 'external' }).keySource).toBe('environment');
+});
+
+test('profile management needs a terminal and rejects unsupported flags', () => {
+  for (const command of ['login', 'switch', 'logout']) {
+    expect(cli(['auth', command], { headless: true }).reason).toBe('interactive_required');
+    expect(cli(['auth', command, '--force']).reason).toBe('invalid_option');
+    expect(cli(['auth', command, '--help']).path).toBe('transcribe auth ' + command);
+  }
 });

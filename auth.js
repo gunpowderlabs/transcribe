@@ -1,6 +1,6 @@
 import { failure } from './errors.js';
 import { verifyGatewayKey } from './gateway.js';
-import { activate, credential, prepareProfile, saveProfile, validName } from './profiles.js';
+import { activate, credential, forget, getProfile, prepareProfile, profileNames, saveProfile, validName } from './profiles.js';
 import { createGatewayKey, vercelAccount } from './vercel.js';
 
 function result({ keySource, profile, managed }) {
@@ -69,7 +69,9 @@ async function login(name, keySource, prompts, context) {
   if (process.env.AI_GATEWAY_API_KEY?.trim()) {
     choices.splice(1, 0, { name: `Save the configured key from ${keySource}`, value: 'import' });
   }
+  if (profileNames().length) choices.push({ name: 'Use a saved profile', value: 'saved' });
   const method = await prompts.select({ message: 'How would you like to sign in?', choices }, context);
+  if (method === 'saved') return manage('auth switch', name, keySource, prompts, context);
   const label = name ?? await prompts.input({
     message: 'Profile name', default: 'personal',
     validate: value => validName(value) || 'Use 1 to 63 lowercase letters, numbers, hyphens or underscores.',
@@ -84,6 +86,10 @@ async function login(name, keySource, prompts, context) {
     await verifyGatewayKey(secret, context.signal);
     await saveProfile(profile, secret);
   }
+  return selectProfile(profile, managed, keySource);
+}
+
+function selectProfile(profile, managed, keySource) {
   activate(profile);
   const report = result({ keySource: 'keyring', profile: profile.name, managed });
   if (keySource === 'environment') {
@@ -93,6 +99,32 @@ async function login(name, keySource, prompts, context) {
   return report;
 }
 
+async function manage(command, name, keySource, prompts, context) {
+  if (!name) {
+    const names = profileNames();
+    if (!names.length) throw failure('profile_not_found', 'No saved profiles. Use transcribe auth login. Environment keys are managed separately.');
+    const active = getProfile()?.name;
+    name = await prompts.select({
+      message: 'Choose a saved profile',
+      choices: names.map(value => ({ name: value === active ? value + ' (selected)' : value, value })),
+    }, context);
+  }
+  const profile = getProfile(name);
+  if (command === 'auth switch') {
+    const selected = await credential(keySource, name);
+    await verifyGatewayKey(selected.secret, context.signal);
+    return selectProfile(profile, selected.managed, keySource);
+  }
+  if (!await prompts.confirm({
+    message: `Remove ${name} from this device? Its remote key will remain valid.`, default: false,
+  }, context)) throw failure('canceled', 'Profile kept.');
+  await forget(profile);
+  return {
+    data: { ok: true, status: 'ok', profile: name, removed: true, revoked: false },
+    message: `Removed ${name} from this device. The Vercel key and external credentials are unchanged.`,
+  };
+}
+
 export async function authCommand({ command, name }, keySource, signal) {
   if (command === 'auth status') {
     const selected = await credential(keySource, name);
@@ -100,11 +132,13 @@ export async function authCommand({ command, name }, keySource, signal) {
     return result(selected);
   }
   if (!process.stdin.isTTY || !process.stderr.isTTY) {
-    throw failure('interactive_required', 'Use an interactive terminal for sign-in. For automation, set AI_GATEWAY_API_KEY.');
+    throw failure('interactive_required', 'Use an interactive terminal to manage profiles. For automation, set AI_GATEWAY_API_KEY.');
   }
   const prompts = await import('@inquirer/prompts');
+  const context = { output: process.stderr, signal };
   try {
-    return await login(name, keySource, prompts, { output: process.stderr, signal });
+    if (command === 'auth login') return await login(name, keySource, prompts, context);
+    return await manage(command, name, keySource, prompts, context);
   } catch (error) {
     if (error.name === 'ExitPromptError' || error.name === 'AbortPromptError' || error.reason === 'canceled') {
       process.exitCode = 130;

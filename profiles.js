@@ -98,3 +98,18 @@ export async function credential(keySource, name) {
   if (!saved?.secret) throw failure('missing_credentials', 'The saved key is missing from the OS credential store. Run transcribe auth login.');
   return { keySource: 'keyring', secret: saved.secret, profile: profile.name, managed: saved.managed };
 }
+
+export function profileNames() {
+  if (!fs.existsSync(profiles)) return [];
+  return fs.readdirSync(profiles).filter(file => file.endsWith('.json'))
+    .map(file => file.slice(0, -5)).filter(validName).sort();
+}
+
+export async function forget(profile) {
+  if (getProfile(profile.name).id !== profile.id) {
+    throw failure('profile_changed', 'The profile changed. Check the current profile before trying again.');
+  }
+  await keyring(profile.id, entry => entry.deleteCredential());
+  if (read(active)?.id === profile.id) fs.unlinkSync(active);
+  fs.unlinkSync(profilePath(profile.name));
+}
