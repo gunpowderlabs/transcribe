@@ -1,3 +1,4 @@
+import { failure } from './errors.js';
 function timestamp(ms, separator) {
   const pad = value => String(value).padStart(2, '0');
   const total = Math.floor(ms / 1000);
@@ -12,7 +13,7 @@ export function render(format, { formattedText, phrases }, speakers) {
     return `# Transcript\n\n${body}\n`;
   }
 
-  if (!phrases.length) throw new Error('Subtitles require timed speech.');
+  if (!phrases.length) throw failure('missing_timing', 'Subtitles require timed speech.');
   const vtt = format === 'vtt';
   const separator = vtt ? '.' : ',';
   let previous = -1;
@@ -20,7 +21,7 @@ export function render(format, { formattedText, phrases }, speakers) {
     const start = phrase.offsetMilliseconds;
     const end = start + phrase.durationMilliseconds;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start < previous || end <= start) {
-      throw new Error(`Invalid timing in subtitle cue ${index + 1}.`);
+      throw failure('invalid_timing', `Invalid timing in subtitle cue ${index + 1}.`);
     }
     previous = start;
     const range = `${timestamp(start, separator)} --> ${timestamp(end, separator)}`;

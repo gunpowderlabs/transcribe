@@ -1,3 +1,4 @@
+import { command, failedRow, failure } from './errors.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -21,10 +22,10 @@ function checkSource(marker, source, force) {
   if (!marker || !fs.existsSync(marker)) return;
   const stored = fs.readFileSync(marker, 'utf8');
   if (stored.split(':')[0] !== source.split(':')[0]) {
-    throw new Error(`Output collision at ${marker}. Choose another output directory.`);
+    throw failure('output_collision', `Output collision at ${marker}. Choose another output directory.`);
   }
   if (!force && stored !== source) {
-    throw new Error('Recording changed. Choose another output directory or use --force to replace existing exports.');
+    throw failure('source_changed', 'Recording changed. Choose another output directory or use --force to replace existing exports.');
   }
 }
 
@@ -33,13 +34,13 @@ export async function planJobs(options) {
   for (const pattern of options.filePatterns) {
     const files = fs.existsSync(pattern) && fs.statSync(pattern).isFile()
       ? [pattern] : await glob(pattern, { nodir: true });
-    if (!files.length) throw new Error(`No matching files found for ${pattern}`);
+    if (!files.length) throw failure('no_matching_files', `No matching files found for ${pattern}`);
     for (const file of files) inputs.add(fs.realpathSync(file));
   }
 
   let outputDir = options.outputDir;
   if (outputDir && fs.existsSync(outputDir)) {
-    if (!fs.statSync(outputDir).isDirectory()) throw new Error(`Not a directory: ${outputDir}`);
+    if (!fs.statSync(outputDir).isDirectory()) throw failure('invalid_output_directory', `Not a directory: ${outputDir}`);
     outputDir = fs.realpathSync(outputDir);
   }
   const reserved = new Set([...inputs].map(file => file.toLowerCase()));
@@ -63,18 +64,18 @@ export async function planJobs(options) {
     if (marker) targets.push(marker);
     for (const file of targets) {
       const key = file.toLowerCase();
-      if (reserved.has(key)) throw new Error(`Output collision at ${file}. Rename the recordings.`);
+      if (reserved.has(key)) throw failure('output_collision', `Output collision at ${file}. Rename the recordings.`);
       reserved.add(key);
       const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-      if (stat && !stat.isFile()) throw new Error(`Unsafe output path: ${file}`);
+      if (stat && !stat.isFile()) throw failure('unsafe_path', `Unsafe output path: ${file}`);
     }
     if (external && !fs.existsSync(marker) && targets.some(file => fs.existsSync(file))) {
-      throw new Error(`Output collision at ${text}. Choose another output directory.`);
+      throw failure('output_collision', `Output collision at ${text}. Choose another output directory.`);
     }
     const source = marker ? await fingerprint(input) : null;
     checkSource(marker, source, options.force);
     if (reuseAdjacent) {
-      if (!fs.lstatSync(raw).isFile()) throw new Error(`Unsafe response path: ${raw}`);
+      if (!fs.lstatSync(raw).isFile()) throw failure('unsafe_path', `Unsafe response path: ${raw}`);
       checkSource(markerFor(sourceText), source, false);
     }
     jobs.push({ input, text, raw, fromRaw, marker, source, outputs, external, checkSiblings: !external || reuseAdjacent });
@@ -99,18 +100,18 @@ function decide({ input, text, raw, fromRaw, outputs, checkSiblings }, options) 
       /\.(mp3|wav|flac|opus|ogg|aac|m4[abv]|mp4|mov|webm|mkv|avi|aiff?|wma)$/i.test(name) &&
       path.join(dir, name) !== input &&
       deriveOutputPath(name).toLowerCase() === path.basename(text).toLowerCase());
-    if (sibling) throw new Error(`Possible output collision for ${input}. Rename the recordings.`);
+    if (sibling) throw failure('output_collision', `Possible output collision for ${input}. Rename the recordings.`);
   }
   if (options.force) {
     if (!fromRaw && !options.rawJson && fs.existsSync(raw)) {
-      throw new Error(`Move ${raw} first or choose a new directory to avoid stale JSON.`);
+      throw failure('stale_response', `Move ${raw} first or choose a new directory to avoid stale JSON.`);
     }
     return fromRaw ? 'render' : 'transcribe';
   }
   const existing = outputs.filter(output => fs.existsSync(output.file));
   for (const { file, format } of existing) {
     const content = fs.readFileSync(file, 'utf8').trim();
-    if (!content) throw new Error(`Empty transcript: ${file}. Review before retrying.`);
+    if (!content) throw failure('empty_transcript', `Empty transcript: ${file}. Review before retrying.`);
     const captions = format === 'srt' || format === 'vtt';
     const cues = captions ? content.split(/\r?\n\r?\n/).filter(block => block.includes('-->')) : [];
     if (captions && (!cues.length || cues.some(cue =>
@@ -121,13 +122,13 @@ function decide({ input, text, raw, fromRaw, outputs, checkSiblings }, options) 
     const labeled = value => /^(?:\*\*)?Speaker \d+(?:\.\d+)?:/m.test(value);
     if (options.speakers && !(captions ? cues.every(labeled) : labeled(content))) {
       throw Object.assign(new Error(`Missing speaker labels in ${file}. Keep it and check the raw response before retranscribing.`),
-        { reason: 'missing_speaker_labels' });
+        { reason: 'missing_speaker_labels', next: [command(['transcribe', '--dry-run', '--force', '--speakers', '--', input])] });
     }
   }
   if (existing.length === outputs.length) return 'skip';
   if (fs.existsSync(raw)) return 'render';
   if (existing.length || fs.existsSync(text)) {
-    throw new Error(`Missing raw response. Use --force for a new transcription of ${input}.`);
+    throw failure('missing_raw_response', `Missing raw response. Use --force for a new transcription of ${input}.`);
   }
   return 'transcribe';
 }
@@ -150,7 +151,7 @@ function checkpointFor(job, options) {
   ])).digest('hex');
   const file = path.join(path.dirname(job.text), `.transcribe-${key}.partial.json`);
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (stat && !stat.isFile()) throw new Error(`Unsafe checkpoint: ${file}`);
+  if (stat && !stat.isFile()) throw failure('unsafe_path', `Unsafe checkpoint: ${file}`);
   const parts = stat ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   let written = Boolean(stat);
   return {
@@ -232,6 +233,6 @@ export async function runJob(job, options) {
     if (local || saveRaw) files.push(raw);
     return outcome;
   } catch (error) {
-    return { ...outcome, action: 'failed', error: error.message, files: saved };
+    return failedRow({ ...outcome, files: saved }, error);
   }
 }

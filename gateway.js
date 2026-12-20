@@ -1,3 +1,4 @@
+import { failure } from './errors.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { submitAudio } from './media.js';
 
@@ -7,14 +8,14 @@ export const PRICE_PER_MINUTE = 0.10 / 60;
 /** Format Azure phrases using the speaker IDs in the Gateway response. */
 function formatGatewayTranscript(result, speakers) {
   if (typeof result?.text !== 'string') {
-    throw new Error('AI Gateway did not return transcript text.');
+    throw failure('invalid_response', 'AI Gateway did not return transcript text.');
   }
-  if (!result.text.trim()) throw new Error('No speech returned. Review the recording.');
+  if (!result.text.trim()) throw failure('no_speech', 'No speech returned. Review the recording.');
   if (!speakers) return result.text;
 
   const phrases = result.providerMetadata?.azure?.phrases?.filter(phrase => phrase.text?.trim());
   if (!phrases?.some(phrase => phrase.speaker != null)) {
-    throw new Error('AI Gateway returned text without the requested speaker labels.');
+    throw failure('missing_speaker_labels', 'AI Gateway returned text without the requested speaker labels.');
   }
 
   return phrases
@@ -108,7 +109,7 @@ export function readTranscript(result, { speakers, rawJson }) {
   if (Array.isArray(result?.chunks)) {
     const parts = result.chunks.map(({ response, offsetMilliseconds }, index) => {
       if (!Number.isFinite(offsetMilliseconds) || offsetMilliseconds < 0 || typeof response?.text !== 'string') {
-        throw new Error('Invalid transcript chunk.');
+        throw failure('invalid_response', 'Invalid transcript chunk.');
       }
       if (!response.text.trim()) return { ...response, phrases: [] };
       const phrases = (response.providerMetadata?.azure?.phrases ?? []).map(phrase => ({
@@ -120,12 +121,12 @@ export function readTranscript(result, { speakers, rawJson }) {
         })),
       }));
       if (speakers && !phrases.some(p => p.text?.trim() && p.speaker != null)) {
-        throw new Error(`Missing speaker labels in part ${index + 1}.`);
+        throw failure('missing_speaker_labels', `Missing speaker labels in part ${index + 1}.`);
       }
       return { ...response, phrases };
     });
     const routing = parts.map(p => p.providerMetadata?.gateway?.routing?.canonicalSlug);
-    if (routing.some(model => model && model !== GATEWAY_MODEL)) throw new Error('Unexpected chunk model.');
+    if (routing.some(model => model && model !== GATEWAY_MODEL)) throw failure('unexpected_model', 'Unexpected chunk model.');
     const merged = readTranscript({
       text: parts.map(p => p.text).filter(Boolean).join('\n\n'),
       durationInSeconds: parts.reduce((sum, p) => sum + (p.durationInSeconds ?? 0), 0),
@@ -148,7 +149,7 @@ export function readTranscript(result, { speakers, rawJson }) {
   }
   const duration = result.durationInSeconds ?? 0;
   const model = gateway?.routing?.canonicalSlug ?? GATEWAY_MODEL;
-  if (model !== GATEWAY_MODEL) throw new Error(`Unexpected transcription model: ${model}`);
+  if (model !== GATEWAY_MODEL) throw failure('unexpected_model', `Unexpected transcription model: ${model}`);
   return {
     formattedText,
     phrases: speech,

@@ -538,3 +538,29 @@ test('preflight rejects impossible local captions before any paid work', () => {
     expect(fs.existsSync(path.join(tmpDir, 'preflight.srt'))).toBe(false);
   }
 });
+
+test('machine problems distinguish unsafe retries from a rejected request', () => {
+  for (const status of [503, 429]) {
+    const preload = path.join(tmpDir, 'request-problem.js');
+    fs.writeFileSync(preload, `globalThis.fetch = async () => Response.json(
+      { error: { message: "private remote text" } },
+      { status: ${status}, headers: { 'x-vercel-id': 'req_123', 'retry-after': '9' } });`);
+    const r = runCli(['--json', recording('problem.mp3')], { preload, env: { AI_GATEWAY_API_KEY: 'test' } });
+    expect(r.status).toBe(1);
+    const report = JSON.parse(r.stdout || r.stderr);
+    const problem = report.results[0].problem;
+    expect(problem).toMatchObject({ requestId: 'req_123', retryable: status === 429,
+      reason: status === 429 ? 'rate_limited' : 'unknown_outcome' });
+    if (status === 429) expect(problem.retryAfter).toBe(9);
+    expect(r.stdout + r.stderr).not.toContain('private remote text');
+  }
+});
+
+test('missing speaker labels suggest a no-charge preview with literal arguments', () => {
+  const input = recording('a $call.mp3');
+  fs.writeFileSync(path.join(tmpDir, 'a $call.txt'), 'hello');
+  const run = runCli(['--json', '--speakers', input]);
+  const error = JSON.parse(run.stdout || run.stderr);
+  expect(error.reason).toBe('missing_speaker_labels');
+  expect(error.next[0].argv).toEqual(['transcribe', '--dry-run', '--force', '--speakers', '--', fs.realpathSync(input)]);
+});

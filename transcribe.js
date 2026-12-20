@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { failedRow, failure, problem } from './errors.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +67,7 @@ async function main(args) {
     console.log(options.json ? JSON.stringify({ version }) : version);
     return;
   }
-  if (!options.filePatterns.length) throw new Error('Please provide at least one file path or pattern');
+  if (!options.filePatterns.length) throw failure('missing_input', 'Please provide at least one file path or pattern', { usage: true });
   if (!options.json) console.log(chalk.blue('TRANSCRIPTION CLI (Vercel AI Gateway)'));
   const jobs = await planJobs(options);
   if (options.dryRun) {
@@ -80,7 +81,7 @@ async function main(args) {
     return;
   }
   if (jobs.some(job => job.action === 'transcribe') && !process.env.AI_GATEWAY_API_KEY) {
-    throw new Error('Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY.');
+    throw failure('missing_credentials', 'Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY.');
   }
 
   const start = Date.now();
@@ -94,7 +95,7 @@ async function main(args) {
     try {
       row = await runJob(job, options);
     } catch (error) {
-      row = { input: job.input, action: 'failed', error: error.message, files: [], duration: 0, cost: null, warnings: [] };
+      row = failedRow({ input: job.input, files: [], duration: 0, cost: null, warnings: [] }, error);
     }
     if (row.error) {
       spinner?.fail(`${job.input}: ${row.error}`);
@@ -125,10 +126,12 @@ async function main(args) {
 }
 
 main(process.argv.slice(2)).catch(error => {
+  const detail = problem(error, true);
   if (outputMode(process.argv.slice(2)).json) {
-    console.log(JSON.stringify({ ok: false, error: error.message, results: [], totalCost: null }));
+    console.log(JSON.stringify({ ok: false, ...detail, error: detail.message, results: [], totalCost: null }));
   } else {
-    console.error(error.message);
+    console.error(detail.message);
+    for (const item of detail.next) console.error(item.command);
     console.log(usage);
   }
   process.exitCode = 1;
