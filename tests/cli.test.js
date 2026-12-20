@@ -27,7 +27,7 @@ afterAll(() => {
 
 function runCli(args = [], { env = {}, preload } = {}) {
   const bunArgs = preload ? ['--preload', preload] : [];
-  return spawnSync('bun', [...bunArgs, CLI_PATH, ...args], {
+  return spawnSync(process.execPath, [...bunArgs, CLI_PATH, ...args], {
     encoding: 'utf8',
     env: {
       ...process.env,

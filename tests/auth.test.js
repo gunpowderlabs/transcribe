@@ -10,7 +10,7 @@ beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-prof
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
 function cli(args, scenario = {}) {
-  const child = spawnSync('bun', ['--preload', './tests/auth-fixture.js', './transcribe.js', ...args, '--json'], {
+  const child = spawnSync(process.execPath, ['--preload', './tests/auth-fixture.js', './transcribe.js', ...args, '--json'], {
     encoding: 'utf8', timeout: 5000,
     env: {
       PATH: process.env.PATH, HOME: home, TRANSCRIBE_LOG_DIR: home,
