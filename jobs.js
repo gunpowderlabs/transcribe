@@ -92,6 +92,12 @@ export async function planJobs(options) {
       };
     }
   }
+  for (const job of jobs) {
+    if (job.action !== 'transcribe') continue;
+    const duration = await durationMs(job.input, options.signal);
+    const checkpoint = checkpointFor(job, options);
+    job.audio = { duration, checkpoint, parts: planParts(duration, checkpoint) };
+  }
   return jobs;
 }
 
@@ -175,8 +181,7 @@ export async function previewJob(job, options) {
     return plan;
   }
   if (options.rawJson) files.push(raw);
-  const duration = await durationMs(input, options.signal);
-  const parts = planParts(duration, checkpointFor(job, options));
+  const { duration, parts } = job.audio;
   const remaining = parts.filter(part => !part.saved);
   const uploadSeconds = remaining.reduce((total, part) => total + part.length, 0) / 1000;
   return {
@@ -197,8 +202,7 @@ export async function runJob(job, options) {
 
   fs.mkdirSync(path.dirname(text), { recursive: true });
   const local = action === 'render';
-  const checkpoint = checkpointFor(job, options);
-  const result = job.local ?? await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY, checkpoint);
+  const result = job.local ?? await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY, job.audio);
   options.progress?.(`Saving exports for ${input}`);
   const saved = [];
   const outcome = {
@@ -214,7 +218,7 @@ export async function runJob(job, options) {
     const saveResponse = () => {
       publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n', options.force);
       saved.push(raw);
-      checkpoint?.clear();
+      job.audio.checkpoint?.clear();
     };
     if (saveRaw && !options.force) saveResponse();
     const rendered = job.local?.rendered ?? renderPending(job, result, options);

@@ -12,8 +12,12 @@ const PACKAGE_JSON = JSON.parse(
 );
 
 let tmpDir;
+let audio;
 
 beforeAll(() => {
+  const made = spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '2', '-f', 'mp3', 'pipe:1']);
+  expect(made.status).toBe(0);
+  audio = made.stdout;
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'transcribe-cli-test-'));
 });
 
@@ -113,7 +117,7 @@ describe('CLI argument handling', () => {
 
   test('requires Gateway credentials before processing a new recording', () => {
     const inputPath = path.join(tmpDir, 'needs-gateway-key.mp3');
-    fs.writeFileSync(inputPath, 'not real audio');
+    fs.writeFileSync(inputPath, audio);
 
     const result = runCli(['--speakers', inputPath]);
     expect(result.status).toBe(1);
@@ -136,7 +140,7 @@ describe('CLI argument handling', () => {
         azure: { phrases: [{ speaker: 1, text: 'Test transcript' }] },
       },
     };
-    fs.writeFileSync(inputPath, 'test audio');
+    fs.writeFileSync(inputPath, audio);
     fs.writeFileSync(preload, `
       globalThis.fetch = async (url, request) => {
         if (url !== 'https://ai-gateway.vercel.sh/v4/ai/transcription-model' ||
@@ -178,7 +182,7 @@ describe('CLI argument handling', () => {
 
 function recording(name) {
   const file = path.join(tmpDir, name);
-  fs.writeFileSync(file, 'synthetic audio');
+  fs.writeFileSync(file, audio);
   return file;
 }
 
@@ -356,7 +360,7 @@ test('force replaces prior transcripts only after a successful request', () => {
 test('force never overwrites input or allows multiple files per target', () => {
   const file = recording('source.txt');
   expect(runCli(['--force', file], gateway()).status).toBe(1);
-  expect(fs.readFileSync(file, 'utf8')).toBe('synthetic audio');
+  expect(fs.readFileSync(file)).toEqual(audio);
   expect(runCli(['--force', recording('alias.wav'), recording('alias.mp3')], gateway()).status).toBe(1);
 });
 
@@ -463,7 +467,9 @@ test('help explains paid and offline operations without starting a batch', () =>
 test('a replaced source cannot silently reuse text or JSON even when the size matches', () => {
   const input = recording('changed.mp3');
   expect(runCli([input], gateway()).status).toBe(0);
-  fs.writeFileSync(input, 'different audio');
+  const changed = Buffer.from(audio);
+  changed[changed.length - 1] ^= 1;
+  fs.writeFileSync(input, changed);
   for (const args of [[input], ['--format', 'md', input], ['--output-dir', path.join(tmpDir, 'new'), input]]) {
     const result = runCli(args);
     expect(result.status).toBe(1);
@@ -686,4 +692,16 @@ test('caption reuse accepts mixed known and unknown speakers and rejects reverse
   const srt = path.join(tmpDir, 'mixed-cues.srt');
   fs.writeFileSync(srt, '1\n00:00:03,000 --> 00:00:01,000\nSpeaker 1: Backwards\n');
   expect(JSON.parse(runCli(args).stderr).reason).toBe('invalid_captions');
+});
+
+test('invalid media anywhere in the batch stops both preview and paid work', () => {
+  const input = recording('precheck.mp3');
+  const invalid = path.join(tmpDir, 'broken-media.mp3');
+  fs.writeFileSync(invalid, 'no audio');
+  for (const flags of [[], ['--dry-run']]) {
+    const result = runCli(['--json', ...flags, input, invalid], gateway());
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stderr).reason).toBe('invalid_media');
+    expect(fs.existsSync(path.join(tmpDir, 'precheck.txt'))).toBe(false);
+  }
 });

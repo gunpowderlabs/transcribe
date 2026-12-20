@@ -111,7 +111,7 @@ async function execute(options, spinner) {
     report(rows, null, 0, options);
     return;
   }
-  if (jobs.some(job => job.action === 'transcribe') && !process.env.AI_GATEWAY_API_KEY) {
+  if (jobs.some(job => job.audio?.parts.some(part => !part.saved)) && !process.env.AI_GATEWAY_API_KEY) {
     throw failure('missing_credentials', 'Missing Vercel AI Gateway API key. Set AI_GATEWAY_API_KEY.');
   }
 

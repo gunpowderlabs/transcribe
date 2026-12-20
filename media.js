@@ -1,3 +1,4 @@
+import { failure } from './errors.js';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,11 +14,15 @@ export async function durationMs(file, signal) {
   const { stdout } = await run('ffprobe', [
     '-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=duration:format=duration',
     '-of', 'json', path.resolve(file),
-  ], { signal });
+  ], { signal }).catch(error => {
+    signal?.throwIfAborted();
+    if (error.code === 'ENOENT') throw failure('missing_tool', 'Install ffprobe to check recordings.');
+    throw failure('invalid_media', `Cannot read audio from ${file}. Check the recording with ffprobe.`);
+  });
   const { streams, format } = JSON.parse(stdout);
   const seconds = Number(streams?.[0]?.duration) || Number(format?.duration);
   if (!streams?.length || !Number.isFinite(seconds) || seconds <= 0) {
-    throw new Error(`Cannot determine audio duration: ${file}`);
+    throw failure('invalid_media', `Cannot determine audio duration: ${file}`);
   }
   return Math.round(seconds * 1000);
 }
@@ -60,14 +65,9 @@ export function planParts(duration, checkpoint) {
   return parts;
 }
 
-export async function submitAudio(file, submit, checkpoint, { progress, signal }) {
+export async function submitAudio(file, submit, { duration, parts, checkpoint }, { progress, signal }) {
   const type = types[path.extname(file).toLowerCase()];
   const large = (await stat(file)).size > maxBytes;
-  const duration = await durationMs(file, signal).catch(error => {
-    signal?.throwIfAborted();
-    if (large) throw error;
-    return null;
-  });
   const chunks = [];
 
   const resumed = new Set();
@@ -98,7 +98,6 @@ export async function submitAudio(file, submit, checkpoint, { progress, signal }
       await part({ start: start + half, length: length - half, depth: depth + 1 }, `${label} (second half)`);
     }
   }
-  const parts = planParts(duration, checkpoint);
   try {
     for (const [index, item] of parts.entries()) await part(item, `${index + 1}/${parts.length}`);
   } catch (error) {

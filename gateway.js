@@ -58,10 +58,10 @@ async function send(request, progress, signal) {
 }
 
 /** Transcribe a recording through Vercel AI Gateway. */
-export async function transcribeWithGateway(filePath, options, apiKey, checkpoint) {
+export async function transcribeWithGateway(filePath, options, apiKey, plan) {
   const { speakers, rawJson } = options;
   const { result, duration, resumed } = await submitAudio(filePath, audio =>
-    requestTranscript(audio, options, apiKey), checkpoint, options);
+    requestTranscript(audio, options, apiKey), plan, options);
   const transcript = readTranscript(result, { speakers, rawJson });
   if (resumed.size) {
     transcript.warnings.push(`Reused ${resumed.size} completed parts from a previous attempt.`);

@@ -101,7 +101,7 @@ Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together
 
 ## Preview a batch
 
-`transcribe --dry-run "calls/*.mp3"` lists the planned uploads, local renders, skips, paths and estimated cost. Only uploads count toward the estimate. The preview uses ffprobe and needs no Gateway credentials. It writes no logs or output files.
+`transcribe --dry-run "calls/*.mp3"` lists the planned uploads, local renders, skips, paths and estimated cost. Only uploads count toward the estimate. The preview and the real run check all recordings that need transcription with ffprobe before the first upload. A preview needs no Gateway credentials. It writes no logs or output files.
 
 ## Export text and captions
 
