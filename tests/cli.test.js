@@ -255,7 +255,7 @@ test('renders an explicit raw response without the original media', () => {
   expect(fs.readFileSync(path.join(tmpDir, 'archived.txt'), 'utf8')).toBe('Ready?');
 });
 
-test.each([[429, 0, 2], [503, 0, 2], [401, 1, 1], [502, 1, 3]])(
+test.each([[429, 1, 1], [503, 1, 1], [401, 1, 1], [502, 1, 1]])(
   'handles HTTP %i with bounded retries', (status, exit, attempts) => {
     const count = path.join(tmpDir, `attempts-${status}`);
     const preload = count + '.js';

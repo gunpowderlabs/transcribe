@@ -68,7 +68,7 @@ If text is missing and the matching raw response exists, the CLI renders it loca
 
 ## Retry policy
 
-The CLI retries connection setup failures, HTTP 429, and HTTP 500, 502, 503, and 504 up to twice. It honors `Retry-After` up to 30 seconds and returns the error for longer waits. An interrupted response or client timeout can follow a billable request, so the CLI stops on those errors.
+The CLI retries connection setup failures up to twice. After a timeout, a server error, or an unreadable response, check Gateway activity before retrying. The request may have incurred a charge. For HTTP 429, wait for the reported retry interval when available.
 
 ## Large recordings
 

@@ -22,27 +22,24 @@ function formatGatewayTranscript(result, speakers) {
     .join('\n\n');
 }
 
+function unknownOutcome() {
+  return Object.assign(new Error('Gateway completion is unknown. Check Gateway activity before repeating a paid request.'), {
+    reason: 'unknown_outcome', retryable: false,
+  });
+}
+
 async function send(request) {
   for (let attempt = 0; ; attempt++) {
-    let response;
-    let wait = 1000 * 2 ** attempt;
     try {
-      response = await fetch(GATEWAY_URL, { ...request, signal: AbortSignal.timeout(600_000) });
+      return await fetch(GATEWAY_URL, { ...request, redirect: 'error', signal: AbortSignal.timeout(600_000) });
     } catch (error) {
       const code = error.cause?.code ?? error.code;
-      if (attempt >= 2 || !['EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) throw error;
-      await delay(wait);
-      continue;
+      if (!['EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) throw unknownOutcome();
+      if (attempt >= 2) throw Object.assign(new Error('Cannot connect to AI Gateway.'), {
+        reason: 'connection_failed', retryable: true,
+      });
+      await delay(1000 * 2 ** attempt);
     }
-    if (attempt >= 2 || ![429, 500, 502, 503, 504].includes(response.status)) return response;
-    const retry = response.headers.get('retry-after');
-    if (retry !== null) {
-      const ms = /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now();
-      if (ms > 30_000) return response;
-      if (Number.isFinite(ms)) wait = Math.max(0, ms);
-    }
-    await response.body?.cancel();
-    await delay(wait);
   }
 }
 
@@ -84,13 +81,22 @@ async function requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey)
     }),
   });
 
+  const { status, headers } = response;
+  const requestId = headers.get('x-vercel-id') ?? headers.get('x-request-id') ?? undefined;
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    const message = body?.error?.message ?? response.statusText;
-    throw Object.assign(new Error(`AI Gateway transcription failed (HTTP ${response.status}): ${message}`), { status: response.status });
+    await response.body?.cancel().catch(() => {});
+    const failure = status >= 500 || status === 408 ? unknownOutcome()
+      : new Error(`Gateway rejected the transcription (HTTP ${status}).`);
+    if (status === 429) {
+      failure.reason = 'rate_limited';
+      failure.retryable = true;
+      const retry = headers.get('retry-after');
+      const seconds = /^\d+$/.test(retry) ? Number(retry) : (Date.parse(retry) - Date.now()) / 1000;
+      if (Number.isFinite(seconds)) failure.retryAfter = Math.max(0, Math.ceil(seconds));
+    }
+    throw Object.assign(failure, { status, requestId });
   }
-
-  return response.json();
+  return response.json().catch(() => { throw Object.assign(unknownOutcome(), { requestId }); });
 }
 
 function costOf(response) {
