@@ -23,7 +23,12 @@ const usage = `Usage: transcribe [options] recording.mp3 "calls/*.mp3"
   --dry-run             Preview uploads, local work and cost without writes
   --force               Replace outputs. Media inputs incur a new request
   --output-dir <dir>    Write transcripts to this directory
-  --version             Print the CLI version`;
+  --version             Print the CLI version
+  --help, -h            Show usage
+
+Preview: transcribe --dry-run --json call.mp3
+Offline: transcribe --format md,srt,vtt call.transcript.raw.json
+A forced media transcription can incur charges. Existing exports are preserved unless forced.`;
 
 function report(rows, logFile, seconds, options) {
   const failed = rows.some(row => row.action === 'failed');
@@ -50,6 +55,10 @@ function report(rows, logFile, seconds, options) {
 }
 
 async function main(args) {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(args.includes('--json') ? JSON.stringify({ usage }) : usage);
+    return;
+  }
   const options = parseArgs(args);
   if (options.version) {
     const { version } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));

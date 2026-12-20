@@ -2,15 +2,18 @@
 
 A command-line tool for batch transcribing recordings with Microsoft MAI-Transcribe-2.5 (`microsoft/mai-transcribe-2.5`) through Vercel AI Gateway. This is the only transcription route.
 
-## Features
+## Quick reference
 
-- Transcribe individual files or batches using glob patterns
-- Smart formatting with paragraph segmentation
-- Speaker diarization via the `--speakers` flag
-- Progress tracking and detailed logs
-- Cost reporting based on AI Gateway pricing
-- Summary statistics and file breakdown after processing
-- Skip previously transcribed files automatically
+Run `transcribe --help` for the full option list. Use Node.js, Bun, FFmpeg and ffprobe. Run `bun run ci` to test with synthetic audio and mock responses.
+
+| Task | Command |
+| --- | --- |
+| Estimate cost without uploading | `transcribe --dry-run --json "calls/*.mp3"` |
+| Transcribe with speaker labels | `transcribe --speakers --keyterm "Atlas Sync" call.mp3` |
+| Save only text | `transcribe --no-raw-json call.mp3` |
+| Render saved JSON offline | `transcribe --format txt,md,srt,vtt call.transcript.raw.json` |
+| Replace a transcript locally | `transcribe --force call.transcript.raw.json` |
+| Pay for a fresh transcription | `transcribe --force call.mp3` |
 
 ## Installation
 
@@ -35,51 +38,13 @@ A command-line tool for batch transcribing recordings with Microsoft MAI-Transcr
    bun link
    ```
 
-## Usage
+## Audio and vocabulary
 
-### Basic Usage
-
-Transcribe a single file:
-```bash
-bun transcribe.js path/to/audio.mp3
-```
-
-Transcribe with speaker labels:
-```bash
-transcribe --speakers "recordings/*.mp3"
-```
-
-The Gateway path sends MP3, WAV, FLAC, and Opus files directly. It uses FFmpeg to extract or convert audio from other media formats, including MP4 and M4A. With `--speakers` it writes speaker turns from Microsoft's returned speaker IDs. Repeat `--keyterm "word or phrase"` for each vocabulary hint.
-
-To save only the text transcript, opt out of the default raw JSON file.
-```bash
-transcribe --no-raw-json recording.mp3
-```
-
-Transcribe using glob patterns:
-```bash
-bun transcribe.js "recordings/*.mp3"
-```
-
-Transcribe multiple patterns:
-```bash
-bun transcribe.js "folder1/*.mp3" "folder2/*.wav"
-```
-
-### Speaker Diarization
-
-Enable speaker diarization to identify different speakers in the audio:
-```bash
-bun transcribe.js --speakers "recordings/meeting.mp3"
-```
-
-### If Installed Globally
-
-```bash
-transcribe "*.mp3"
-```
+The CLI accepts individual paths and quoted globs. It sends MP3, WAV, FLAC and Opus directly when they fit. FFmpeg extracts the first audio track for other formats. Repeat `--keyterm "word or phrase"` for each spelling hint. Use `--speakers` to label speaker turns.
 
 ## Output
+
+The CLI checks for output collisions before uploading. Rename ambiguous recordings or choose separate directories. Empty transcripts need review. Each file appears after its write completes.
 
 - By default, each new transcription writes `<basename>.txt` and the full Gateway response with word timestamps in `<basename>.transcript.raw.json` beside the input.
 - `--no-raw-json` requests segment timing and skips the JSON write. Existing JSON files are left alone. `--raw-json` still works. If both flags appear, the last one wins.
@@ -96,16 +61,6 @@ The Gateway path reports the cost returned by Vercel when available. The listed 
 - `AI_GATEWAY_API_KEY`: Your Vercel AI Gateway API key
 - `TRANSCRIBE_PROVIDER`: Optional provider setting. The only supported value is `gateway`. The `--provider gateway` flag takes precedence.
 - `DEBUG_LOGS`: Set to 'true' to enable detailed metadata logging (optional)
-
-## License
-
-MIT
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-The CLI checks every input and output path before uploading. If recordings share a destination, rename one of them. Empty transcripts need review. Each file is published only after the write finishes. Each run logs one JSON record per input.
 
 ## Recover a transcript offline
 
@@ -140,3 +95,11 @@ Select one or more formats with `--format txt,md,srt,vtt`. Without the option th
 ## Read results in scripts
 
 `transcribe --json --dry-run "calls/*.mp3"` prints one JSON document. Check `ok` and the exit status. Each entry in `results` includes `input`, `action`, `files`, `duration` in seconds, `cost` in USD, and `warnings`. Actions are `transcribe`, `render`, `skip` or `failed`. The report includes `error` on failure and `totalCost` for successful batches. Failed batches report a null total because some requests may have been billed.
+
+## License
+
+MIT
+
+## Contributing
+
+Contributions are welcome! Please feel free to submit a Pull Request.

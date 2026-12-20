@@ -449,3 +449,12 @@ test('keeps a usable paid response if a requested caption cannot be produced', (
   expect(runCli([input]).status).toBe(0);
   expect(fs.readFileSync(path.join(tmpDir, 'partial.txt'), 'utf8')).toBe('Hello');
 });
+
+test('help explains paid and offline operations without starting a batch', () => {
+  const result = runCli(['--help']);
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain('call.transcript.raw.json');
+  for (const flag of ['--json', '--dry-run', '--force', '--output-dir', '--format']) {
+    expect(result.stdout).toContain(flag);
+  }
+});
