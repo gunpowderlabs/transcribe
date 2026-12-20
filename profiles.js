@@ -20,7 +20,9 @@ function profilePath(name) {
 
 function read(file) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!data || typeof data !== 'object') throw new Error();
+    return data;
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw failure('invalid_profile', 'Cannot read saved profiles. Check ~/.config/transcribe.');
@@ -88,6 +90,7 @@ export async function saveProfile(profile, secret, managed) {
 }
 
 export function activate(profile) {
+  assertCurrent(profile);
   publish(active, profile, true);
 }
 
@@ -105,11 +108,16 @@ export function profileNames() {
     .map(file => file.slice(0, -5)).filter(validName).sort();
 }
 
-export async function forget(profile) {
+function assertCurrent(profile) {
   if (getProfile(profile.name).id !== profile.id) {
     throw failure('profile_changed', 'The profile changed. Check the current profile before trying again.');
   }
+}
+
+export async function forget(profile) {
+  assertCurrent(profile);
   await keyring(profile.id, entry => entry.deleteCredential());
+  assertCurrent(profile);
   if (read(active)?.id === profile.id) fs.unlinkSync(active);
   fs.unlinkSync(profilePath(profile.name));
 }

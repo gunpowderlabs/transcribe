@@ -37,6 +37,9 @@ mock.module('@napi-rs/keyring', () => ({
 
 globalThis.fetch = async (url, request) => {
   if (!scenario.expected || request.headers.Authorization !== 'Bearer ' + scenario.expected) process.exit(87);
+  if (scenario.removeProfileDuringVerify) {
+    fs.unlinkSync(path.join(process.env.HOME, '.config', 'transcribe', 'profiles', scenario.removeProfileDuringVerify + '.json'));
+  }
   if (scenario.cancelVerify) {
     return new Promise((resolve, reject) => {
       request.signal.addEventListener('abort', () => reject(request.signal.reason));

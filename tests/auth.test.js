@@ -114,6 +114,21 @@ test('switching verifies before activation and reports an environment override',
   expect(cli(['auth', 'login'], { answers: ['saved', 'two'], expected: 'second' }).profile).toBe('two');
 });
 
+test('switching cannot select a profile removed during verification', () => {
+  manual('one', 'first');
+  manual('two', 'second');
+  const result = cli(['auth', 'switch', '--profile', 'one'], { expected: 'first', removeProfileDuringVerify: 'one' });
+  expect(result.reason).toBe('profile_not_found');
+  expect(cli(['auth', 'status'], { expected: 'second' }).profile).toBe('two');
+});
+
+test('a damaged selection cannot fall through to a different billing key', () => {
+  manual('one');
+  fs.writeFileSync(path.join(home, '.config', 'transcribe', 'active'), 'null');
+  fs.writeFileSync(path.join(home, '.env.local'), 'AI_GATEWAY_API_KEY=from-file');
+  expect(cli(['auth', 'status']).reason).toBe('invalid_profile');
+});
+
 test('logout removes only the confirmed profile, never the remote key or the shell credential', () => {
   manual('one', 'first');
   manual('two', 'second');
