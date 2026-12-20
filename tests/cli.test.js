@@ -424,3 +424,15 @@ test('json keeps stdout parseable for success, local reuse, previews and errors'
   expect(failed.results[1].error).toContain('No speech');
   expect(failed.totalCost).toBeNull();
 });
+
+test('a new export directory reuses JSON beside the input without a key', () => {
+  const input = recording('reuse-output.mp3');
+  fs.writeFileSync(path.join(tmpDir, 'reuse-output.transcript.raw.json'), JSON.stringify(sample));
+  const dir = path.join(tmpDir, 'offline-output');
+  const args = ['--json', '--format', 'md', '--output-dir', dir, input];
+  expect(JSON.parse(runCli(['--dry-run', ...args]).stdout).results[0].action).toBe('render');
+  const result = runCli(args);
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout).totalCost).toBe(0);
+  expect(fs.readFileSync(path.join(dir, 'reuse-output.md'), 'utf8')).toContain('Ready?');
+});

@@ -27,13 +27,17 @@ export async function planJobs(options) {
     const fromRaw = input.endsWith('.transcript.raw.json');
     const sourceText = fromRaw ? input.slice(0, -'.transcript.raw.json'.length) + '.txt' : deriveOutputPath(input);
     const text = outputDir ? path.join(outputDir, path.basename(sourceText)) : sourceText;
-    const raw = fromRaw ? input : text.slice(0, -4) + '.transcript.raw.json';
+    const destination = text.slice(0, -4) + '.transcript.raw.json';
+    const adjacent = sourceText.slice(0, -4) + '.transcript.raw.json';
+    const reuseAdjacent = !fromRaw && !options.force && destination !== adjacent &&
+      !fs.existsSync(destination) && fs.existsSync(adjacent);
+    const raw = fromRaw ? input : reuseAdjacent ? adjacent : destination;
     const marker = text === sourceText ? null : path.join(outputDir, '.' + path.basename(text, '.txt') + '.source');
     const outputs = (options.formats ?? ['txt']).map(format => ({
       format, file: text.slice(0, -4) + '.' + format,
     }));
     const targets = outputs.map(output => output.file);
-    if (!fromRaw) targets.push(raw);
+    if (!fromRaw) targets.push(destination);
     if (marker) targets.push(marker);
     for (const file of targets) {
       const key = file.toLowerCase();
@@ -48,13 +52,14 @@ export async function planJobs(options) {
       : targets.some(file => fs.existsSync(file)))) {
       throw new Error(`Output collision at ${text}. Choose another output directory.`);
     }
-    jobs.push({ input, text, raw, fromRaw, marker, source, outputs });
+    if (reuseAdjacent && !fs.lstatSync(raw).isFile()) throw new Error(`Unsafe response path: ${raw}`);
+    jobs.push({ input, text, raw, fromRaw, marker, source, outputs, reuseAdjacent });
   }
   return jobs.map(job => ({ ...job, action: decide(job, options) }));
 }
 
-function decide({ input, text, raw, fromRaw, marker, outputs }, options) {
-  if (!marker && !fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
+function decide({ input, text, raw, fromRaw, marker, outputs, reuseAdjacent }, options) {
+  if ((!marker || reuseAdjacent) && !fromRaw && (fs.existsSync(text) || fs.existsSync(raw))) {
     const dir = path.dirname(input);
     const sibling = fs.readdirSync(dir).some(name =>
       /\.(mp3|wav|flac|opus|ogg|aac|m4[abv]|mp4|mov|webm|mkv|avi|aiff?|wma)$/i.test(name) &&
