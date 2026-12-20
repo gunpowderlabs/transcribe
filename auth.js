@@ -1,52 +1,114 @@
 import { failure } from './errors.js';
 import { verifyGatewayKey } from './gateway.js';
 import { activate, credential, prepareProfile, saveProfile, validName } from './profiles.js';
+import { createGatewayKey, vercelAccount } from './vercel.js';
 
-function result(keySource, profile) {
-  return {
-    data: { ok: true, status: 'ok', authenticated: true, keySource, profile },
-    message: `Authenticated with Vercel AI Gateway using ${profile ? 'profile ' + profile : 'AI_GATEWAY_API_KEY from ' + keySource}.`,
-  };
+function result({ keySource, profile, managed }) {
+  const data = { ok: true, status: 'ok', authenticated: true, keySource, profile };
+  let message = `Authenticated with Vercel AI Gateway using ${profile ? 'profile ' + profile : 'AI_GATEWAY_API_KEY from ' + keySource}.`;
+  if (managed) {
+    data.account = managed.account;
+    data.team = managed.team;
+    message += `\nVercel account: ${data.account}\nBilling team: ${data.team}`;
+  }
+  return { data, message };
+}
+
+async function monthlyBudget({ select, input }, context) {
+  const amount = await select({
+    message: 'Monthly spending limit in USD',
+    choices: [
+      { name: '$5', value: 5 }, { name: '$10', value: 10 },
+      { name: 'Custom', value: 'custom' }, { name: 'No key limit', value: 'unlimited' },
+    ],
+  }, context);
+  if (amount === 'unlimited') return null;
+  if (amount !== 'custom') return amount;
+  const value = await input({
+    message: 'Monthly limit in whole dollars',
+    validate: text => (/^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text))) || 'Enter a whole number of at least 1.',
+  }, context);
+  return Number(value);
+}
+
+async function createProfile(profile, prompts, context) {
+  const { signal } = context;
+  const { username, teams } = await vercelAccount(signal);
+  if (!teams.length) throw failure('no_teams', 'No Vercel teams available. Check your Vercel account.');
+  const team = await prompts.select({
+    message: `Signed in as ${username}. Which team should pay for transcription?`,
+    choices: teams.map(item => ({ name: item.slug, value: item })),
+  }, context);
+  const amount = await monthlyBudget(prompts, context);
+  const name = 'transcribe-' + profile.name;
+  const budget = amount === null ? 'no key limit' : `a $${amount} monthly limit`;
+  if (!await prompts.confirm({ message: `Create ${name} for ${team.slug} with ${budget}?`, default: false }, context)) {
+    throw failure('canceled', 'No key created.');
+  }
+  const { id, secret } = await createGatewayKey({ teamId: team.id, name, amount }, signal);
+  const managed = { account: username, team: team.slug, teamId: team.id, id };
+  try {
+    await saveProfile(profile, secret, managed);
+  } catch {
+    throw failure('profile_save_failed', `Created ${name} (${id}) on ${team.slug} but could not save it. Revoke it in Vercel before trying again.`);
+  }
+  try {
+    await verifyGatewayKey(secret, signal);
+  } catch (error) {
+    error.message += ` Key saved as ${profile.name} but not activated. Run transcribe auth status --profile ${profile.name} before creating another key.`;
+    throw error;
+  }
+  return managed;
+}
+
+async function login(name, keySource, prompts, context) {
+  const choices = [
+    { name: 'Sign in with Vercel and create a dedicated key', value: 'create' },
+    { name: 'Enter a Gateway key privately', value: 'manual' },
+  ];
+  if (process.env.AI_GATEWAY_API_KEY?.trim()) {
+    choices.splice(1, 0, { name: `Save the configured key from ${keySource}`, value: 'import' });
+  }
+  const method = await prompts.select({ message: 'How would you like to sign in?', choices }, context);
+  const label = name ?? await prompts.input({
+    message: 'Profile name', default: 'personal',
+    validate: value => validName(value) || 'Use 1 to 63 lowercase letters, numbers, hyphens or underscores.',
+  }, context);
+  const profile = await prepareProfile(label);
+  let managed;
+  if (method === 'create') {
+    managed = await createProfile(profile, prompts, context);
+  } else {
+    const secret = method === 'import' ? process.env.AI_GATEWAY_API_KEY
+      : (await prompts.password({ message: 'Gateway API key', mask: '*' }, context)).trim();
+    await verifyGatewayKey(secret, context.signal);
+    await saveProfile(profile, secret);
+  }
+  activate(profile);
+  const report = result({ keySource: 'keyring', profile: profile.name, managed });
+  if (keySource === 'environment') {
+    report.data.warning = `AI_GATEWAY_API_KEY takes precedence. Use --profile ${profile.name} to select this key explicitly.`;
+    report.message += '\n' + report.data.warning;
+  }
+  return report;
 }
 
 export async function authCommand({ command, name }, keySource, signal) {
   if (command === 'auth status') {
     const selected = await credential(keySource, name);
     await verifyGatewayKey(selected.secret, signal);
-    return result(selected.keySource, selected.profile);
+    return result(selected);
   }
   if (!process.stdin.isTTY || !process.stderr.isTTY) {
     throw failure('interactive_required', 'Use an interactive terminal for sign-in. For automation, set AI_GATEWAY_API_KEY.');
   }
-
-  const { select, password, input } = await import('@inquirer/prompts');
-  const context = { output: process.stderr, signal };
+  const prompts = await import('@inquirer/prompts');
   try {
-    const choices = [{ name: 'Enter a Gateway key privately', value: 'manual' }];
-    if (process.env.AI_GATEWAY_API_KEY?.trim()) {
-      choices.unshift({ name: `Save the configured key from ${keySource}`, value: 'import' });
-    }
-    const method = await select({ message: 'How would you like to sign in?', choices }, context);
-    const label = name ?? await input({
-      message: 'Profile name', default: 'personal',
-      validate: value => validName(value) || 'Use 1 to 63 lowercase letters, numbers, hyphens or underscores.',
-    }, context);
-    const profile = await prepareProfile(label);
-    const secret = method === 'import' ? process.env.AI_GATEWAY_API_KEY
-      : (await password({ message: 'Gateway API key', mask: '*' }, context)).trim();
-    await verifyGatewayKey(secret, signal);
-    await saveProfile(profile, secret);
-    activate(profile);
-    const report = result('keyring', profile.name);
-    if (keySource === 'environment') {
-      report.data.warning = `AI_GATEWAY_API_KEY takes precedence. Use --profile ${profile.name} to select this key explicitly.`;
-      report.message += '\n' + report.data.warning;
-    }
-    return report;
+    return await login(name, keySource, prompts, { output: process.stderr, signal });
   } catch (error) {
-    if (error.name === 'ExitPromptError' || error.name === 'AbortPromptError') {
+    if (error.name === 'ExitPromptError' || error.name === 'AbortPromptError' || error.reason === 'canceled') {
       process.exitCode = 130;
-      throw failure('canceled', 'Canceled.');
+      throw failure('canceled', error.reason === 'canceled' ? error.message : 'Canceled.');
     }
     throw error;
   }

@@ -20,7 +20,8 @@ function cli(args, scenario = {}) {
   const output = child.stdout + child.stderr;
   expect(output).not.toContain('do-not-print');
   const data = JSON.parse(child.stdout || child.stderr);
-  expect(child.status).toBe(data.ok ? 0 : data.reason === 'invalid_option' ? 2 : 1);
+  const failures = { invalid_option: 2, canceled: 130 };
+  expect(child.status).toBe(data.ok ? 0 : failures[data.reason] ?? 1);
   return data;
 }
 
@@ -71,4 +72,32 @@ test('only an upload needs the saved key, and a missing profile cannot silently 
   for (const name of fs.readdirSync(home).filter(f => f.endsWith('.log'))) {
     expect(fs.readFileSync(path.join(home, name), 'utf8')).not.toContain('do-not-print');
   }
+});
+
+const team = { id: 'team_1', slug: 'company' };
+const create = ['auth', 'login', '--profile', 'work'];
+test.each([
+  [[5], 5], [[10], 10], [['custom', '17'], 17], [['unlimited'], null],
+])('creates and verifies a dedicated team key with budget %j', (selection, amount) => {
+  const expected = 'do-not-print';
+  const report = cli(create, { answers: ['create', team, ...selection, true], expected });
+  expect(report).toMatchObject({ authenticated: true, account: 'tester', team: 'company', profile: 'work' });
+  expect(JSON.parse(fs.readFileSync(path.join(home, 'created'), 'utf8')))
+    .toEqual({ name: 'transcribe-work', teamId: 'team_1', amount });
+  expect(cli(['auth', 'status'], { expected })).toEqual(report);
+});
+
+test('declined or unsafe setup never creates a Gateway key', () => {
+  expect(cli(create, { answers: ['create', team, 5, false] }).reason).toBe('canceled');
+  expect(cli(create, { answers: ['create'], locked: true }).reason).toBe('keyring_unavailable');
+  expect(fs.existsSync(path.join(home, 'created'))).toBe(false);
+});
+
+test('a newly created key can be recovered after verification fails without replacing the working profile', () => {
+  expect(manual('old', 'previous').ok).toBe(true);
+  const expected = 'do-not-print';
+  expect(cli(create, { answers: ['create', team, 5, true], deny: true, expected }).reason).toBe('authentication_failed');
+  expect(cli(['auth', 'status'], { expected: 'previous' }).profile).toBe('old');
+  expect(cli(['auth', 'status', '--profile', 'work'], { expected }).team).toBe('company');
+  expect(cli(create, { answers: ['create'] }).reason).toBe('profile_exists');
 });

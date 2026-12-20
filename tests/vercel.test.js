@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createGatewayKey, vercelAccount } from '../vercel.js';
+
+let home;
+const env = { ...process.env };
+const key = { teamId: 'team_1', name: "My key '$USER'", amount: 5 };
+const created = { apiKey: { id: 'key_1' }, apiKeyString: 'vck_fake' };
+const account = { username: 'alex', teams: [{ id: 'team_1', slug: 'company' }] };
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'mock-vercel-'));
+  Object.assign(process.env, {
+    HOME: home, PATH: home, AI_GATEWAY_API_KEY: 'private', VERCEL_TOKEN: 'private', VERCEL_ORG_ID: 'other',
+  });
+});
+
+afterEach(() => {
+  for (const name of ['HOME', 'PATH', 'AI_GATEWAY_API_KEY', 'VERCEL_TOKEN', 'VERCEL_ORG_ID']) {
+    if (name in env) process.env[name] = env[name];
+    else delete process.env[name];
+  }
+  rmSync(home, { recursive: true, force: true });
+});
+
+function mock(...responses) {
+  writeFileSync(join(home, 'vercel'), `#!${process.execPath}
+    import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+    const argv = process.argv.slice(2);
+    const path = process.env.HOME + '/calls';
+    const index = existsSync(path) ? readFileSync(path, 'utf8').trim().split('\\n').length : 0;
+    const input = argv.includes('--input') ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
+    const { VERCEL_TOKEN, AI_GATEWAY_API_KEY, VERCEL_ORG_ID } = process.env;
+    appendFileSync(path, JSON.stringify({ argv, input, VERCEL_TOKEN, AI_GATEWAY_API_KEY, VERCEL_ORG_ID }) + '\\n');
+    const [status, data, stderr] = ${JSON.stringify(responses)}[index] ?? [3];
+    if (status === 'hold') setInterval(() => {}, 500);
+    if (data) console.log(typeof data === 'string' ? data : JSON.stringify(data));
+    if (stderr) console.error(stderr);
+    process.exitCode = status;
+  `, { mode: 0o700 });
+  return () => readFileSync(join(home, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+}
+
+const flags = ['--non-interactive', '--no-retry'];
+const whoami = { argv: ['whoami', '--json', ...flags] };
+
+test('reuses the current session, omitting personal data and unrelated environment variables', async () => {
+  const calls = mock([0, { ...account, email: 'private', teams: [{ ...account.teams[0], role: 'OWNER' }] }]);
+  expect(await vercelAccount()).toEqual(account);
+  expect(calls()).toEqual([whoami]);
+});
+
+test('logs in once only when logged out and reads the new session', async () => {
+  const calls = mock([1, { loggedIn: false }], [0], [0, account]);
+  expect(await vercelAccount()).toEqual(account);
+  expect(calls()).toEqual([whoami, { argv: ['login'] }, whoami]);
+});
+
+test('an incomplete team list fails closed without starting login', async () => {
+  const calls = mock([0, { username: 'alex', teams: null }]);
+  await expect(vercelAccount()).rejects.toMatchObject({ reason: 'invalid_response' });
+  expect(calls()).toEqual([whoami]);
+});
+
+test('login cannot loop if the next check still lacks a session', async () => {
+  const calls = mock([1, { reason: 'login_required' }], [0], [1, { loggedIn: false }]);
+  await expect(vercelAccount()).rejects.toMatchObject({ reason: 'invalid_response' });
+  expect(calls()).toEqual([whoami, { argv: ['login'] }, whoami]);
+});
+
+test('a failed account lookup never starts login or exposes diagnostics', async () => {
+  const calls = mock([1, 'vck_stdout', 'vck_stderr']);
+  const error = await vercelAccount().catch(err => err);
+  expect(error.reason).toBe('vercel_account_failed');
+  expect(error.stack + JSON.stringify(error)).not.toContain('vck_');
+  expect(calls()).toEqual([whoami]);
+});
+
+test('reports an absent CLI', async () => {
+  await expect(vercelAccount()).rejects.toMatchObject({ reason: 'vercel_unavailable' });
+});
+
+test('creates scoped keys via JSON stdin and omits unlimited quota', async () => {
+  const calls = mock([0, created], [0, created]);
+  const argv = ['api', '/v1/api-keys', '--method', 'POST', '--scope', key.teamId, '--query', 'teamId=' + key.teamId, '--input', '-', '--raw', ...flags];
+  const input = { purpose: 'ai-gateway', name: key.name };
+  expect(await createGatewayKey(key)).toEqual({ id: 'key_1', secret: 'vck_fake' });
+  await createGatewayKey({ ...key, amount: null });
+  expect(calls()).toEqual([
+    { argv, input: { ...input, aiGatewayQuota: { limitAmount: 5, refreshPeriod: 'monthly' } } },
+    { argv, input },
+  ]);
+});
+
+test('ambiguous creation results never leak output or trigger a retry', async () => {
+  const calls = mock([0, { apiKeyString: 'vck_secret' }], [1, created, 'vck_stderr'],
+    [0, { ...created, apiKey: { id: 'key_1', teamId: 'wrong' } }]);
+  for (let index = 1; index <= 2; index++) {
+    const error = await createGatewayKey(key).catch(err => err);
+    expect(error.reason).toBe('unknown_outcome');
+    expect(error.stack + JSON.stringify(error)).not.toContain('vck_');
+    expect(calls()).toHaveLength(index);
+  }
+});
+
+test('rejects credentials, option-like IDs, missing budgets and canceled requests before launching', async () => {
+  await expect(createGatewayKey({ ...key, teamId: 'vck_fake' })).rejects.toMatchObject({ reason: 'invalid_request' });
+  await expect(createGatewayKey({ ...key, teamId: '--help' })).rejects.toMatchObject({ reason: 'invalid_request' });
+  await expect(createGatewayKey({ ...key, amount: undefined })).rejects.toMatchObject({ reason: 'invalid_request' });
+  await expect(createGatewayKey(key, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+test('an interrupted key change reports an unknown outcome without retrying', async () => {
+  const calls = mock(['hold']);
+  const control = new AbortController();
+  const pending = createGatewayKey(key, control.signal);
+  for (let i = 0; i < 100 && !await Bun.file(join(home, 'calls')).exists(); i++) await Bun.sleep(10);
+  control.abort(Object.assign(new Error('Stopped'), { reason: 'canceled', remote: 'none' }));
+  await expect(pending).rejects.toMatchObject({ reason: 'canceled', remote: 'unknown' });
+  expect(calls()).toHaveLength(1);
+});

@@ -73,10 +73,11 @@ export async function prepareProfile(name) {
   return { id, name };
 }
 
-export async function saveProfile(profile, secret) {
+export async function saveProfile(profile, secret, managed) {
+  const value = JSON.stringify({ secret, managed });
   await keyring(profile.id, entry => {
-    entry.setPassword(secret);
-    if (entry.getPassword() !== secret) throw new Error();
+    entry.setPassword(value);
+    if (entry.getPassword() !== value) throw new Error();
   });
   try {
     publish(profilePath(profile.name), profile, false);
@@ -93,7 +94,7 @@ export function activate(profile) {
 export async function credential(keySource, name) {
   const profile = !name && keySource === 'environment' ? null : getProfile(name);
   if (!profile) return { keySource, secret: process.env.AI_GATEWAY_API_KEY };
-  const secret = await keyring(profile.id, entry => entry.getPassword());
-  if (!secret) throw failure('missing_credentials', 'The saved key is missing from the OS credential store. Run transcribe auth login.');
-  return { keySource: 'keyring', secret, profile: profile.name };
+  const saved = await keyring(profile.id, entry => JSON.parse(entry.getPassword()));
+  if (!saved?.secret) throw failure('missing_credentials', 'The saved key is missing from the OS credential store. Run transcribe auth login.');
+  return { keySource: 'keyring', secret: saved.secret, profile: profile.name, managed: saved.managed };
 }

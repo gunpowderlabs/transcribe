@@ -1,0 +1,121 @@
+import { spawn } from 'node:child_process';
+import { failure } from './errors.js';
+
+function options(signal) {
+  const env = { NO_COLOR: '1', VERCEL_TELEMETRY_DISABLED: '1' };
+  for (const key of ['HOME', 'PATH', 'TERM', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SystemRoot']) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  return { env, signal, cwd: env.HOME };
+}
+
+function unavailable() {
+  return failure('vercel_unavailable', 'Install the Vercel CLI with npm install -g vercel or choose manual key entry.');
+}
+
+function uncertain() {
+  return failure('unknown_outcome', 'Could not confirm the key change. Check the AI Gateway keys in your Vercel dashboard before retrying.');
+}
+
+function parse(text) {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+async function machine(args, signal, input) {
+  signal?.throwIfAborted();
+  const account = args[0] === 'whoami';
+  const detached = process.platform !== 'win32';
+  const child = spawn('vercel', [...args, '--non-interactive', '--no-retry'], {
+    ...options(), detached,
+  });
+  const stop = () => {
+    if (!child.pid || child.exitCode !== null) return;
+    try {
+      if (detached) process.kill(-child.pid, 'SIGKILL');
+      else child.kill('SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
+  };
+  const timeout = setTimeout(stop, 30_000);
+  signal?.addEventListener('abort', stop, { once: true });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', text => { stdout += text; });
+  child.stderr.setEncoding('utf8').on('data', text => { stderr += text; });
+  child.stdin.on('error', () => {});
+  child.stdin.end(input && JSON.stringify(input));
+  let code;
+  try {
+    code = await new Promise((resolve, reject) => {
+      child.once('error', () => reject(unavailable()));
+      child.once('close', resolve);
+    });
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', stop);
+  }
+  if (signal?.aborted) {
+    if (!account) {
+      signal.reason.remote = 'unknown';
+      signal.reason.message = 'Canceled. Check the AI Gateway key list before retrying.';
+    }
+    throw signal.reason;
+  }
+  const data = parse(stdout);
+  if (account && (data?.loggedIn === false || data?.reason === 'login_required' ||
+      (code && parse(stderr)?.reason === 'login_required'))) return null;
+  if (code === 0 && data && !data.error) return data;
+  if (!account) throw uncertain();
+  throw failure('vercel_account_failed', 'Could not read your Vercel account. Check vercel whoami.');
+}
+
+function login(signal) {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const child = spawn('vercel', ['login'], { ...options(signal), stdio: ['inherit', 2, 2] });
+    child.on('error', () => reject(signal?.aborted ? signal.reason : unavailable()));
+    child.on('close', code => {
+      if (signal?.aborted) return reject(signal.reason);
+      if (code === 0) return resolve();
+      reject(failure('vercel_login_failed', 'Vercel login did not complete.'));
+    });
+  });
+}
+
+function identifier(value) {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9_.-]*$/i.test(value) && !value.startsWith('vck_');
+}
+
+/** Reuse the Vercel session, offering login only for a missing session. */
+export async function vercelAccount(signal) {
+  const args = ['whoami', '--json'];
+  let account = await machine(args, signal);
+  if (!account) {
+    await login(signal);
+    account = await machine(args, signal);
+  }
+  const { username, teams } = account ?? {};
+  if (!identifier(username) || !Array.isArray(teams) || teams.some(team => !identifier(team?.id) || !identifier(team?.slug))) {
+    throw failure('invalid_response', 'Could not read Vercel account and team information. Check vercel whoami.');
+  }
+  return { username, teams: teams.map(({ id, slug }) => ({ id, slug })) };
+}
+
+/** Create one Gateway key with a monthly USD budget, or null for unlimited. */
+export async function createGatewayKey({ teamId, name, amount }, signal) {
+  if (!identifier(teamId) || typeof name !== 'string' || !name.trim() ||
+      (amount !== null && (!Number.isSafeInteger(amount) || amount < 1))) {
+    throw failure('invalid_request', 'Provide a team, key name and positive whole-dollar budget or unlimited.');
+  }
+  const input = { purpose: 'ai-gateway', name };
+  if (amount !== null) input.aiGatewayQuota = { limitAmount: amount, refreshPeriod: 'monthly' };
+  const { apiKey, apiKeyString } = await machine([
+    'api', '/v1/api-keys', '--method', 'POST', '--scope', teamId, '--query', `teamId=${teamId}`, '--input', '-', '--raw',
+  ], signal, input);
+  if (!identifier(apiKey?.id) || (apiKey.teamId && apiKey.teamId !== teamId) ||
+      typeof apiKeyString !== 'string' || !/^\S+$/.test(apiKeyString) || apiKey.id === apiKeyString) {
+    throw uncertain();
+  }
+  return { id: apiKey.id, secret: apiKeyString };
+}

@@ -11,14 +11,14 @@ const summary = 'Transcribe media with Microsoft MAI-Transcribe-2.5 or export sa
 export const commands = {
   'auth login': {
     path: 'transcribe auth login',
-    summary: 'Verify and save a Gateway key in the OS credential store.',
-    usage: 'Usage: transcribe auth login [--profile name] [--json] [--help]\nUse a terminal for secure entry. For automation set AI_GATEWAY_API_KEY.',
+    summary: 'Sign in with Vercel or save an existing Gateway key.',
+    usage: 'Usage: transcribe auth login [--profile name] [--json] [--help]\nChoose a Vercel team and budget, or enter a key privately. For automation set AI_GATEWAY_API_KEY.',
   },
   'auth status': {
     path: 'transcribe auth status',
     summary: 'Verify the Gateway key online without uploading audio.',
-    usage: 'Usage: transcribe auth status [--profile name] [--json] [--help]\nVerify AI_GATEWAY_API_KEY with a read-only Gateway request. No audio is sent.',
-    resultSchema: { ok: true, status: 'ok', authenticated: true, keySource: 'string', profile: 'string?' },
+    usage: 'Usage: transcribe auth status [--profile name] [--json] [--help]\nVerify the active key with a read-only Gateway request. No audio is sent.',
+    resultSchema: { ok: true, status: 'ok', authenticated: true, keySource: 'string', profile: 'string?', account: 'string?', team: 'string?' },
   },
   doctor: {
     path: 'transcribe doctor',

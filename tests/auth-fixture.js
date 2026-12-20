@@ -35,3 +35,11 @@ globalThis.fetch = async (url, request) => {
   if (url.endsWith('/credits')) return Response.json({ balance: 0 });
   return Response.json({ text: 'Recorded sentence.', durationInSeconds: 1 });
 };
+
+mock.module('../vercel.js', () => ({
+  vercelAccount: async () => ({ username: 'tester', teams: [{ id: 'team_1', slug: 'company' }] }),
+  createGatewayKey: async options => {
+    fs.writeFileSync(path.join(process.env.HOME, 'created'), JSON.stringify(options), { flag: 'wx' });
+    return { id: 'key_1', secret: 'do-not-print' };
+  },
+}));
