@@ -1,17 +1,86 @@
-# Transcription CLI
+# Transcribe
 
-A command-line tool for batch transcribing recordings with Microsoft MAI-Transcribe-2.5 (`microsoft/mai-transcribe-2.5`) through Vercel AI Gateway. This is the only transcription route.
+Turn audio and video into speaker-labeled text, Markdown, SRT or WebVTT. New transcriptions use Microsoft MAI-Transcribe-2.5 (`microsoft/mai-transcribe-2.5`) through Vercel AI Gateway. Previews and exports from saved responses run locally.
 
-## Upgrade to 2.0
+[Installation](#installation) · [Grok Bot setup](#grok-bot-setup) · [Quick reference](#quick-reference) · [Upgrading from v1](#upgrade-to-20)
 
-- Successful runs print one absolute file path per line to stdout. Progress, warnings, and receipts go to stderr. A preview prints its plan to stdout.
-- With `--json`, read one document. Success and partial results go to stdout. A complete failure goes to stderr. Check the exit code even when stdout contains a report.
-- Exit 0 means success, 1 means an operational failure or partial batch, and 2 means missing input or invalid syntax. Unknown options now fail before file matching. Use `--` before filenames beginning with a dash.
-- During 2.x, set `TRANSCRIBE_COMPAT=1` to keep the previous report streams, human table on stdout and exit 1 for usage errors while migrating scripts. Safety checks still apply.
+## Installation
+
+Use Node.js 22 or newer, Git, Bun, and FFmpeg with ffprobe. Bun installs the dependencies and links the command. Node.js runs it.
+
+```bash
+git clone https://github.com/gunpowderlabs/transcribe.git
+cd transcribe
+bun install --frozen-lockfile
+bun link
+transcribe --version
+```
+
+Keep the checkout in place. If your shell cannot find `transcribe`, add Bun's binary directory (usually `~/.bun/bin`) to `PATH`. You can also run `node transcribe.js` from the checkout.
+
+For an existing clone, check that `git remote -v` points to `gunpowderlabs/transcribe`. To update an older remote over HTTPS, run `git remote set-url origin https://github.com/gunpowderlabs/transcribe.git`. On a clean `master` branch, run `git pull --ff-only`, then repeat the install, link and version checks above.
+
+### Check your installation
+
+Version 2.1 adds two setup commands. Run them in the same environment that will process recordings.
+
+| Command | What it checks | Network |
+| --- | --- | --- |
+| `transcribe doctor` | Node.js, FFmpeg, ffprobe, provider, key presence and log access | Offline |
+| `transcribe auth status` | Whether Vercel AI Gateway accepts the configured key | One read-only request |
+
+Neither command sends audio, runs a model or writes logs. If `doctor` reports only a missing key, you can still preview recordings and export saved responses. A log warning alone is nonfatal.
+
+### Verify credentials
+
+For uploads, create a [Vercel AI Gateway API key](https://vercel.com/docs/ai-gateway/authentication-and-byok) and set `AI_GATEWAY_API_KEY` through your environment or secret manager. The CLI checks the process environment first, then `.env` beside the CLI, then `~/.env.local`. Keep the key out of chat, command arguments and version control.
+
+```bash
+transcribe doctor --json
+transcribe auth status --json
+```
+
+With the default v2 settings, each check prints one JSON document to stdout on success (exit 0) or stderr on failure (exit 1). Inspect `keySource` if a key change seems to have no effect.
+
+- **Local setup** — Review `checks[]` for `fail` or `warn` and follow each message. A present key still needs online verification.
+- **Authentication** — Look for `"authenticated": true`. The CLI calls [GET /v1/credits](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api#check-credit-balance) with a 10-second timeout and omits the key and balances from output. Budgets and model permissions can still limit uploads.
+- **Failed authentication check** — Read `reason` and `message`. Check the secret and its permissions for `missing_credentials` or `authentication_failed`. Network errors and rate limits leave the key's validity unknown.
+
+### First recording
+
+Replace `call.mp3` with your recording. Preview the planned files and estimated cost first.
+
+```bash
+transcribe --dry-run --speakers call.mp3
+```
+
+When ready to upload, run `transcribe --speakers call.mp3`. A new transcription saves `call.txt` and `call.transcript.raw.json` beside the recording. Add `--no-raw-json` to save only the text.
+
+## Grok Bot setup
+
+For a cloud installation, use a dedicated Gateway key and [Grok Bot's secure secret card](https://docs.grok.com/grok-bot/vault). The CLI works on its own. If you have a private transcription skill, attach its `SKILL.md` separately so Grok Bot can [save it as a private skill](https://docs.grok.com/grok-bot/skills-routines-and-automations).
+
+Copy this prompt into Grok Bot.
+
+```text
+Install https://github.com/gunpowderlabs/transcribe on your cloud computer.
+Follow the README installation steps. Keep the checkout and make transcribe
+available on PATH in future sessions. Use Microsoft through Vercel AI Gateway.
+
+Run transcribe doctor --json. If a key is needed, request AI_GATEWAY_API_KEY
+through the secure secret card. Keep its value out of chat, commands and logs.
+In a fresh shell, run these three checks and report the results.
+- transcribe --version         (2.1 or newer)
+- transcribe doctor --json     (no failed checks)
+- transcribe auth status --json (authenticated: true)
+
+If I attached a SKILL.md, save it as a private skill and verify it is enabled.
+Report any blockers. Stop before uploading audio or starting a transcription.
+```
 
 ## Quick reference
 
-Run `transcribe --help` for the full option list. Use Node.js, Bun, FFmpeg and ffprobe. Run `bun run ci` to test with synthetic audio and mock responses.
+Run `transcribe --help` for all options. Use `transcribe -- doctor` or `transcribe -- auth` for files named after commands.
 
 | Task | Command |
 | --- | --- |
@@ -32,37 +101,12 @@ Run `transcribe --help --json` without credentials to inspect option aliases, va
 
 Press Ctrl+C once to stop local work and retain completed outputs. The CLI exits 130 for Ctrl+C, 143 for SIGTERM, or 129 for SIGHUP. If a request was in flight, check Gateway activity before submitting it again. A second signal stops immediately. Check `problem.data.completedParts` and run a preview with the same settings to inspect recovery.
 
-## Installation
+## Upgrade to 2.0
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/gunpowderlabs/transcribe.git
-   cd transcribe
-   ```
-
-2. Install dependencies:
-   ```bash
-   bun install --frozen-lockfile
-   ```
-
-3. Set `AI_GATEWAY_API_KEY` in your environment or agent secret manager for uploads. The process environment takes priority, followed by `.env` beside the CLI and then `~/.env.local`. Keep secrets out of chat, command arguments and version control.
-
-4. Optionally, install globally:
-   ```bash
-   bun link
-   ```
-
-### Check your installation
-
-Run `transcribe doctor` after installation or when changing machines. It checks Node.js, FFmpeg, ffprobe, the configured provider, Gateway key presence and log access locally. It makes no network requests and writes no files. Bun is only needed for installation and tests. A missing key prevents uploads but you can still preview and render saved responses. A log warning alone is nonfatal.
-
-Use `--json` for named checks with a status and remediation message. Success goes to stdout (exit 0) and a failed check to stderr (exit 1). Use `transcribe -- doctor` or `transcribe -- auth` for files named after commands.
-
-### Verify credentials
-
-Run `transcribe auth status` after setting or rotating a key. It makes one authenticated [GET /v1/credits](https://vercel.com/docs/ai-gateway/sdks-and-apis/rest-api#check-credit-balance) request with a 10-second timeout. It sends no audio, invokes no model and writes no logs. Output omits the key and account balances. Success confirms Gateway authentication only. Budgets and model access can still affect uploads.
-
-With `--json`, check for exit 0 and `authenticated: true` on stdout. On failure, read `reason` and `message` from stderr. For `missing_credentials` or `authentication_failed`, check the secret and its permissions. Network failures and rate limits do not establish whether a key is valid.
+- Successful runs print one absolute file path per line to stdout. Progress, warnings, and receipts go to stderr. A preview prints its plan to stdout.
+- With `--json`, read one document. Success and partial results go to stdout. A complete failure goes to stderr. Check the exit code even when stdout contains a report.
+- Exit 0 means success, 1 means an operational failure or partial batch, and 2 means missing input or invalid syntax. Unknown options now fail before file matching. Use `--` before filenames beginning with a dash.
+- During 2.x, set `TRANSCRIBE_COMPAT=1` to keep the previous report streams, human table on stdout and exit 1 for usage errors while migrating scripts. Safety checks still apply.
 
 ## Audio and vocabulary
 
@@ -102,6 +146,10 @@ Install FFmpeg and ffprobe for duration checks and automatic splitting. The CLI 
 
 For multiple requests, the raw file contains `chunks` with each part's `offsetMilliseconds` and unmodified `response`. Rendered timings refer to the original recording. Speaker 2.1 means speaker 1 in part 2. Check identities across boundaries. A failed batch of parts can still incur charges for completed parts.
 
+## Resume interrupted recordings
+
+For a normal split run with raw JSON enabled, the CLI saves completed parts in a private `.transcribe-*.partial.json` file. Retry with the same recording, destination, vocabulary and speaker settings to reuse those parts. The CLI removes the checkpoint when it saves the complete raw file. The preview validates local exports and estimates only the remaining audio. Check `resumedParts` and `uploadSeconds` in the JSON report. Actual results charge only newly submitted parts. `--force` and `--no-raw-json` bypass checkpoints.
+
 ## Choose an output directory
 
 Use `transcribe --output-dir transcripts "calls/*.mp3"` to keep outputs together. New transcriptions write a private `.<basename>.source` file with hashes of the input path and content. Keep it with your outputs to detect replaced recordings. Legacy recordings without markers still use filename matching. When the destination has no raw response, the CLI also checks beside the recording for reusable JSON. Pass the JSON directly if the recording is unavailable.
@@ -128,8 +176,4 @@ MIT
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-## Resume interrupted recordings
-
-For a normal split run with raw JSON enabled, the CLI saves completed parts in a private `.transcribe-*.partial.json` file. Retry with the same recording, destination, vocabulary and speaker settings to reuse those parts. The CLI removes the checkpoint when it saves the complete raw file. The preview validates local exports and estimates only the remaining audio. Check `resumedParts` and `uploadSeconds` in the JSON report. Actual results charge only newly submitted parts. `--force` and `--no-raw-json` bypass checkpoints.
+Run `bun run ci` before submitting a pull request. The tests use synthetic audio and mock Gateway responses.
