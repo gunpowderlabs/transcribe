@@ -33,7 +33,9 @@ export async function planJobs(options) {
   const inputs = new Set();
   for (const pattern of options.filePatterns) {
     const files = fs.existsSync(pattern) && fs.statSync(pattern).isFile()
-      ? [pattern] : await glob(pattern, { nodir: true, signal: options.signal });
+      ? [pattern] : await glob(pattern, {
+        nodir: true, signal: options.signal, windowsPathsNoEscape: process.platform === 'win32',
+      });
     if (!files.length) throw failure('no_matching_files', `No matching files found for ${pattern}`);
     for (const file of files) inputs.add(fs.realpathSync(file));
   }

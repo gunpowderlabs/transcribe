@@ -365,6 +365,16 @@ test('force never overwrites input or allows multiple files per target', () => {
   expect(runCli(['--force', recording('alias.wav'), recording('alias.mp3')], gateway()).status).toBe(1);
 });
 
+test('a quoted glob finds recordings in a path with spaces and deduplicates literal inputs', () => {
+  const directory = path.join(tmpDir, 'team calls');
+  fs.mkdirSync(directory);
+  const a = recording('team calls/call 1.mp3');
+  const b = recording('team calls/call 2.mp3');
+  const run = runCli(['--dry-run', '--json', path.join(directory, '*.mp3'), b]);
+  expect(run.status).toBe(0);
+  expect(JSON.parse(run.stdout).results.map(row => row.input).sort()).toEqual([fs.realpathSync(a), fs.realpathSync(b)]);
+});
+
 test('dry run estimates only uploads without keys, writes or requests', () => {
   const file = path.join(tmpDir, 'estimate.wav');
   const out = path.join(tmpDir, 'preview');
