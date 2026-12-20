@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const types = { '.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.opus': 'audio/ogg', '.wav': 'audio/wav' };
 const maxBytes = 64 * 1024 * 1024;
-const hour = 3600_000;
+const hour = 3_600_000;
 
 export async function durationMs(file) {
   const { stdout } = await run('ffprobe', [
@@ -38,7 +38,7 @@ async function encode(file, start, length) {
   }
 }
 
-export async function submitAudio(file, submit) {
+export async function submitAudio(file, submit, checkpoint) {
   const type = types[path.extname(file).toLowerCase()];
   const large = (await stat(file)).size > maxBytes;
   const duration = await durationMs(file).catch(error => {
@@ -47,19 +47,34 @@ export async function submitAudio(file, submit) {
   });
   const chunks = [];
 
+  const resumed = new Set();
   async function part(start, length, direct, depth = 0) {
-    const media = direct
-      ? { audio: await readFile(file, 'base64'), mediaType: type }
-      : await encode(file, start, length);
-    try {
-      const response = await submit(media);
-      chunks.push({ offsetMilliseconds: start, response });
-    } catch (error) {
-      if (error.status !== 413 || !length || length < 2000 || depth >= 8) throw error;
-      const half = Math.floor(length / 2);
-      await part(start, half, false, depth + 1);
-      await part(start + half, length - half, false, depth + 1);
+    const id = `${start}:${length}`;
+    const saved = checkpoint?.parts[id];
+    if (saved && saved !== 'split') {
+      chunks.push({ offsetMilliseconds: start, response: saved });
+      resumed.add(start);
+      return;
     }
+
+    if (saved !== 'split') {
+      const media = direct
+        ? { audio: await readFile(file, 'base64'), mediaType: type }
+        : await encode(file, start, length);
+      try {
+        const response = await submit(media);
+        if (duration > hour || depth) checkpoint?.save(id, response);
+        chunks.push({ offsetMilliseconds: start, response });
+        return;
+      } catch (error) {
+        if (error.status !== 413 || !length || length < 2000 || depth >= 8) throw error;
+        checkpoint?.save(id, 'split');
+      }
+    }
+    if (!length || length < 2000 || depth >= 8) throw new Error('Invalid split checkpoint.');
+    const half = Math.floor(length / 2);
+    await part(start, half, false, depth + 1);
+    await part(start + half, length - half, false, depth + 1);
   }
 
   if (duration > hour) {
@@ -69,5 +84,5 @@ export async function submitAudio(file, submit) {
   } else {
     await part(0, duration, type && !large);
   }
-  return { duration, result: chunks.length === 1 ? chunks[0].response : { chunks } };
+  return { duration, resumed, result: chunks.length === 1 ? chunks[0].response : { chunks } };
 }

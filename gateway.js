@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { submitAudio } from './media.js';
 
-const GATEWAY_MODEL = 'microsoft/mai-transcribe-2.5';
+export const GATEWAY_MODEL = 'microsoft/mai-transcribe-2.5';
 const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v4/ai/transcription-model';
 export const PRICE_PER_MINUTE = 0.10 / 60;
 /** Format Azure phrases using the speaker IDs in the Gateway response. */
@@ -47,10 +47,15 @@ async function send(request) {
 }
 
 /** Transcribe a recording through Vercel AI Gateway. */
-export async function transcribeWithGateway(filePath, { speakers, rawJson, keyterms }, apiKey) {
-  const { result, duration } = await submitAudio(filePath, audio =>
-    requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey));
+export async function transcribeWithGateway(filePath, { speakers, rawJson, keyterms }, apiKey, checkpoint) {
+  const { result, duration, resumed } = await submitAudio(filePath, audio =>
+    requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey), checkpoint);
   const transcript = readTranscript(result, { speakers, rawJson });
+  if (resumed.size) {
+    transcript.warnings.push(`Reused ${resumed.size} completed parts from a previous attempt.`);
+    transcript.costInfo.estimatedCost = result.chunks.reduce((sum, part) =>
+      resumed.has(part.offsetMilliseconds) ? sum : sum + costOf(part.response), 0);
+  }
   if (duration && Math.abs(duration - transcript.duration * 1000) > Math.max(2000, duration * 0.05)) {
     transcript.warnings.push(`Check coverage: audio ${duration / 1000}s, Gateway ${transcript.duration}s.`);
   }
@@ -88,6 +93,11 @@ async function requestTranscript(audio, { speakers, rawJson, keyterms }, apiKey)
   return response.json();
 }
 
+function costOf(response) {
+  return Number(response.providerMetadata?.gateway?.cost ??
+    (response.durationInSeconds ?? 0) / 60 * PRICE_PER_MINUTE);
+}
+
 export function readTranscript(result, { speakers, rawJson }) {
   if (Array.isArray(result?.chunks)) {
     const parts = result.chunks.map(({ response, offsetMilliseconds }, index) => {
@@ -117,8 +127,7 @@ export function readTranscript(result, { speakers, rawJson }) {
       providerMetadata: { azure: { phrases: parts.flatMap(p => p.phrases) } },
     }, { speakers, rawJson });
     merged.rawResponse = result;
-    merged.costInfo.estimatedCost = parts.reduce((sum, p) =>
-      sum + Number(p.providerMetadata?.gateway?.cost ?? (p.durationInSeconds ?? 0) / 60 * PRICE_PER_MINUTE), 0);
+    merged.costInfo.estimatedCost = parts.reduce((sum, p) => sum + costOf(p), 0);
     if (speakers) merged.warnings.push('Speaker IDs are local to each part (part.speaker).');
     return merged;
   }
@@ -142,7 +151,7 @@ export function readTranscript(result, { speakers, rawJson }) {
     costInfo: {
       model,
       pricePerMinute: PRICE_PER_MINUTE,
-      estimatedCost: gateway?.cost == null ? duration / 60 * PRICE_PER_MINUTE : Number(gateway.cost),
+      estimatedCost: costOf(result),
     },
     rawResponse: result,
     debugMetadata: {

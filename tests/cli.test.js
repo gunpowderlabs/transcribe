@@ -471,3 +471,27 @@ test('a replaced source cannot silently reuse text or JSON even when the size ma
   expect(runCli(['--force', input], gateway()).status).toBe(0);
   expect(runCli([input]).status).toBe(0);
 });
+
+test('resumes a failed split without resending or rebilling the completed part', () => {
+  const dir = fs.mkdtempSync(path.join(tmpDir, 'resume-'));
+  const input = path.join(dir, 'input.wav');
+  expect(spawnSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'anullsrc', '-t', '4', input]).status).toBe(0);
+  const preload = path.join(dir, 'fail-last.js');
+  fs.writeFileSync(preload, `
+    let n = 0;
+    globalThis.fetch = async () => {
+      if (++n === 1) return new Response('', {status:413});
+      if (n === 3) return new Response('', {status:400});
+      return Response.json(${JSON.stringify(sample)});
+    };
+  `);
+  const args = ['--json', input];
+  const failed = runCli(args, { preload, env: { AI_GATEWAY_API_KEY: 'test' } });
+  expect(failed.status).toBe(1);
+  expect(fs.readdirSync(dir).some(f => f.endsWith('.partial.json'))).toBe(true);
+  const resumed = runCli(args, gateway({ ...sample, text: 'Last' }));
+  expect(resumed.status).toBe(0);
+  expect(fs.readFileSync(path.join(dir, 'input.txt'), 'utf8')).toBe('Ready?\n\nLast');
+  expect(JSON.parse(resumed.stdout).totalCost).toBeCloseTo(2 * 0.10 / 3600, 8);
+  expect(fs.readdirSync(dir).some(f => f.endsWith('.partial.json'))).toBe(false);
+});

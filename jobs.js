@@ -5,7 +5,7 @@ import { glob } from 'glob';
 import { deriveOutputPath } from './lib.js';
 import { render } from './formats.js';
 import { durationMs } from './media.js';
-import { PRICE_PER_MINUTE, readTranscript, transcribeWithGateway } from './gateway.js';
+import { GATEWAY_MODEL, PRICE_PER_MINUTE, readTranscript, transcribeWithGateway } from './gateway.js';
 
 function markerFor(text) {
   return path.join(path.dirname(text), '.' + path.basename(text, '.txt') + '.source');
@@ -120,6 +120,29 @@ function publish(file, contents, replace = false) {
   }
 }
 
+function checkpointFor(job, options) {
+  if (!options.rawJson || options.force || job.action !== 'transcribe') return null;
+  const key = createHash('sha256').update(JSON.stringify([
+    GATEWAY_MODEL, job.source, options.speakers, options.keyterms ?? [],
+  ])).digest('hex');
+  const file = path.join(path.dirname(job.text), `.transcribe-${key}.partial.json`);
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error(`Unsafe checkpoint: ${file}`);
+  const parts = stat ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  let written = Boolean(stat);
+  return {
+    parts,
+    save(id, part) {
+      parts[id] = part;
+      publish(file, JSON.stringify(parts), written);
+      written = true;
+    },
+    clear() {
+      if (written) fs.rmSync(file, { force: true });
+    },
+  };
+}
+
 export async function previewJob({ input, outputs, raw, action }, options) {
   const upload = action === 'transcribe';
   const duration = upload ? await durationMs(input) / 1000 : 0;
@@ -139,9 +162,10 @@ export async function runJob(job, options) {
 
   fs.mkdirSync(path.dirname(text), { recursive: true });
   const local = action === 'render';
+  const checkpoint = checkpointFor(job, options);
   const result = local
     ? readTranscript(JSON.parse(fs.readFileSync(raw, 'utf8')), options)
-    : await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY);
+    : await transcribeWithGateway(input, options, process.env.AI_GATEWAY_API_KEY, checkpoint);
   const pending = outputs.filter(({ file }) => options.force || !fs.existsSync(file));
   const saved = [];
   const outcome = {
@@ -157,6 +181,7 @@ export async function runJob(job, options) {
     const saveResponse = () => {
       publish(raw, JSON.stringify(result.rawResponse, null, 2) + '\n', options.force);
       saved.push(raw);
+      checkpoint?.clear();
     };
     if (saveRaw && !options.force) saveResponse();
     const rendered = pending.map(({ format, file }) => ({
