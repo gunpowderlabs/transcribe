@@ -9,7 +9,7 @@ export const PRICE_PER_MINUTE = 0.10 / 60;
 
 export async function verifyGatewayKey(apiKey, signal) {
   if (!apiKey?.trim()) {
-    throw failure('missing_credentials', 'Set AI_GATEWAY_API_KEY in your environment or secret manager.');
+    throw failure('missing_credentials', 'Run transcribe auth login or set AI_GATEWAY_API_KEY in your environment or secret manager.');
   }
   const timeout = AbortSignal.timeout(10_000);
   const response = await fetch(GATEWAY_ORIGIN + '/v1/credits', {
@@ -26,7 +26,7 @@ export async function verifyGatewayKey(apiKey, signal) {
     await response.body?.cancel().catch(() => {});
     const { status } = response;
     if (status === 401 || status === 403) {
-      throw failure('authentication_failed', `Gateway denied access (HTTP ${status}). Check AI_GATEWAY_API_KEY and its permissions.`, { status });
+      throw failure('authentication_failed', `Gateway denied access (HTTP ${status}). Check the selected Gateway key and its permissions.`, { status });
     }
     const limited = status === 429;
     const retryable = limited || status >= 500 || status === 408;

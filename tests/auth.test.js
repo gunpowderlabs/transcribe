@@ -29,6 +29,15 @@ function manual(name, key = 'do-not-print') {
   return cli(['auth', 'login', '--profile', name], { answers: ['manual', key], expected: key });
 }
 
+test('setup checks guide new users to login and verify the requested profile', () => {
+  const check = args => cli(['doctor', ...args]).checks.find(item => item.name === 'credentials');
+  expect(check([]).message).toContain('transcribe auth login');
+  expect(cli(['auth', 'status']).message).toContain('transcribe auth login');
+  manual('work');
+  manual('personal');
+  expect(check(['--profile', 'work']).message).toContain('transcribe auth status --profile work');
+});
+
 test('a verified profile survives a new process and the index contains no key', () => {
   expect(manual('work')).toMatchObject({ profile: 'work', authenticated: true });
   const files = path.join(home, '.config', 'transcribe');
