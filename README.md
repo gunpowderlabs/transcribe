@@ -203,7 +203,7 @@ Select one or more formats with `--format txt,md,srt,vtt`. Without the option th
 
 ## License
 
-MIT
+[MIT](LICENSE)
 
 ## Contributing
 
