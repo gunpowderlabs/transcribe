@@ -7,7 +7,13 @@ for (const stream of [process.stdin, process.stderr]) {
   Object.defineProperty(stream, 'isTTY', { value: !scenario.headless });
 }
 
-const answer = () => {
+const answer = (_, context) => {
+  if (scenario.interrupt) {
+    return new Promise((resolve, reject) => {
+      context.signal.addEventListener('abort', () => reject(Object.assign(new Error(), { name: 'AbortPromptError' })));
+      process.kill(process.pid, scenario.interrupt);
+    });
+  }
   if (!scenario.answers.length) throw new Error('Unexpected prompt');
   return scenario.answers.shift();
 };
@@ -31,6 +37,12 @@ mock.module('@napi-rs/keyring', () => ({
 
 globalThis.fetch = async (url, request) => {
   if (!scenario.expected || request.headers.Authorization !== 'Bearer ' + scenario.expected) process.exit(87);
+  if (scenario.cancelVerify) {
+    return new Promise((resolve, reject) => {
+      request.signal.addEventListener('abort', () => reject(request.signal.reason));
+      process.kill(process.pid, 'SIGTERM');
+    });
+  }
   if (scenario.deny) return new Response('denied', { status: 401 });
   if (url.endsWith('/credits')) return Response.json({ balance: 0 });
   return Response.json({ text: 'Recorded sentence.', durationInSeconds: 1 });

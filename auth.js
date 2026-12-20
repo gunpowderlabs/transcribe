@@ -55,6 +55,7 @@ async function createProfile(profile, prompts, context) {
   try {
     await verifyGatewayKey(secret, signal);
   } catch (error) {
+    error.remote = 'created';
     error.message += ` Key saved as ${profile.name} but not activated. Run transcribe auth status --profile ${profile.name} before creating another key.`;
     throw error;
   }
@@ -166,7 +167,7 @@ export async function authCommand({ command, name }, keySource, signal) {
     return await manage(command, name, keySource, prompts, context);
   } catch (error) {
     if (error.name === 'ExitPromptError' || error.name === 'AbortPromptError' || error.reason === 'canceled') {
-      process.exitCode = 130;
+      if (!signal.aborted) process.exitCode = 130;
       throw failure('canceled', error.reason === 'canceled' ? error.message : 'Canceled.');
     }
     throw error;

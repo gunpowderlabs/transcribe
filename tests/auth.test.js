@@ -20,7 +20,7 @@ function cli(args, scenario = {}) {
   const output = child.stdout + child.stderr;
   expect(output).not.toContain('do-not-print');
   const data = JSON.parse(child.stdout || child.stderr);
-  const failures = { invalid_option: 2, canceled: 130 };
+  const failures = { invalid_option: 2, canceled: scenario.exit ?? 130 };
   expect(child.status).toBe(data.ok || data.path ? 0 : failures[data.reason] ?? 1);
   return data;
 }
@@ -157,4 +157,19 @@ test('revocation requires matching identity, team, typed confirmation and a posi
   expect(cli(args, { answers: ['work'], envKey: 'external' })).toMatchObject({ removed: true, revoked: true });
   expect(JSON.parse(fs.readFileSync(path.join(home, 'revoked'), 'utf8'))).toEqual({ teamId: team.id, id: 'key_1' });
   expect(cli(['auth', 'status', '--profile', 'work']).reason).toBe('profile_not_found');
+});
+
+test.each([['SIGTERM', 143], ['SIGHUP', 129], ['SIGINT', 130]])('preserves %s while a prompt is open', (interrupt, exit) => {
+  const result = cli(['auth', 'login'], { interrupt, exit });
+  expect(result.reason).toBe('canceled');
+  expect(fs.existsSync(path.join(home, '.config', 'transcribe'))).toBe(false);
+  expect(fs.existsSync(path.join(home, 'created'))).toBe(false);
+});
+
+test('cancellation during verification records the remote creation and the saved profile', () => {
+  const expected = 'do-not-print';
+  const report = cli(create, { answers: ['create', team, 5, true], expected, cancelVerify: true, exit: 143 });
+  expect(report.data.remote).toBe('created');
+  expect(report.message).toContain('auth status --profile work');
+  expect(cli(['auth', 'status', '--profile', 'work'], { expected }).authenticated).toBe(true);
 });
